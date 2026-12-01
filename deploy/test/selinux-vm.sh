@@ -29,8 +29,8 @@ mkdir -p "$work"
 echo "==> Downloading $IMAGE and checking it against AlmaLinux's CHECKSUM"
 curl -fsSL --retry 3 -o "$work/$IMAGE" "$IMAGE_BASE/$IMAGE"
 curl -fsSL --retry 3 -o "$work/CHECKSUM" "$IMAGE_BASE/CHECKSUM"
-# CHECKSUM lists "SHA256 (<file>) = <hash>" lines, which sha256sum reads as they are.
-(cd "$work" && grep -F "($IMAGE)" CHECKSUM | sha256sum --check --strict -)
+# CHECKSUM lists "<hash>  <file>" lines, which sha256sum reads as they are; pick the image's own line.
+(cd "$work" && awk -v image="$IMAGE" '$2 == image' CHECKSUM | sha256sum --check --strict -)
 qemu-img create -f qcow2 -F qcow2 -b "$work/$IMAGE" "$work/disk.qcow2" 20G >/dev/null
 
 ssh-keygen -q -t ed25519 -N '' -f "$work/id_ed25519" <<<y >/dev/null

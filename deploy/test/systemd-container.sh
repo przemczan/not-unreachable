@@ -36,12 +36,22 @@ docker build --tag "$image" - <<EOF
 FROM $base
 RUN $prepare
 STOPSIGNAL SIGRTMIN+3
-CMD ["/sbin/init"]
+# systemd makes the mount tree shared only when it boots a host, never in a container, and
+# LoadCredential= needs that: it mounts a unit's credentials in a namespace of its own and moves them
+# onto /run/credentials/<unit>, which PID 1 then sees only through shared propagation.
+CMD ["/bin/sh", "-c", "mount --make-rshared / && exec /sbin/init"]
 EOF
 
 cleanup() {
   local status=$?
-  ((status == 0)) || docker exec "$container" journalctl --no-pager -n 200 -u 'not-unreachable*' >&2 || true
+  if ((status != 0)); then
+    {
+      docker exec "$container" systemctl --version | head -n 1
+      docker exec "$container" systemctl status --no-pager --lines=0 'not-unreachable*' polkit
+      docker exec "$container" journalctl --no-pager -n 200 --unit 'not-unreachable*' --unit 'polkit*'
+      docker exec "$container" bash -c 'mount | grep -E " /run( |/credentials)"; ls -laR /run/credentials'
+    } >&2 || true
+  fi
   docker rm --force "$container" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT

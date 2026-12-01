@@ -133,9 +133,11 @@ jobs:
             echo "::error::the service user started the folder helper while the switch is off" >&2; exit 1
           fi
           sudo not-unreachable allow-folders-from-ui on
-          test -f /etc/polkit-1/rules.d/51-not-unreachable-allow-folder.rules
+          # polkitd keeps /etc/polkit-1/rules.d root:polkitd 0750, so only root sees the rule.
+          sudo test -f /etc/polkit-1/rules.d/51-not-unreachable-allow-folder.rules
           # As the server writes it, in its RuntimeDirectory (made again by the restart above).
-          sudo -u not-unreachable sh -c 'umask 077 && mkdir -p /run/not-unreachable/folder-requests &&
+          sudo -u not-unreachable sh -cex 'umask 077
+            mkdir -p /run/not-unreachable/folder-requests
             printf "{\"path\":\"/srv/photos\"}" > /run/not-unreachable/folder-requests/allow-folder.json'
           sudo -u not-unreachable systemctl start not-unreachable-allow-folder.service
           grep -qx 'ReadWritePaths=/srv/photos' /etc/systemd/system/not-unreachable.service.d/resources.conf
@@ -143,7 +145,7 @@ jobs:
           sleep 8
           timeout 60 bash -c 'until systemctl is-active --quiet not-unreachable.service; do sleep 1; done'
           sudo not-unreachable allow-folders-from-ui off
-          test ! -e /etc/polkit-1/rules.d/51-not-unreachable-allow-folder.rules
+          sudo test ! -e /etc/polkit-1/rules.d/51-not-unreachable-allow-folder.rules
           if sudo -u not-unreachable systemctl start not-unreachable-allow-folder.service; then
             echo "::error::the service user started the folder helper after the switch went off" >&2; exit 1
           fi
@@ -176,7 +178,10 @@ jobs:
           sudo test -d /var/lib/not-unreachable/db
       - name: Show the logs
         if: failure()
-        run: sudo journalctl --no-pager -n 300 -u 'not-unreachable*' -u polkit
+        run: |
+          sudo systemctl status --no-pager --lines=0 'not-unreachable*' polkit || true
+          sudo journalctl --no-pager -n 300 --unit 'not-unreachable*' --unit 'polkit*' || true
+          sudo ls -ld /run/not-unreachable /run/not-unreachable/* || true
 
   install-containers:
     needs: tarball

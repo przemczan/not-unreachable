@@ -161,8 +161,7 @@ jobs:
             --env SAMBA_GLOBAL_CONFIG_server_SPACE_smb_SPACE_encrypt=required \
             --env 'SAMBA_VOLUME_CONFIG_nutest=[nutest]; path = /tmp; valid users = nutest; guest ok = no; read only = no; browseable = yes; smb encrypt = required' \
             ghcr.io/servercontainers/samba:smbd-only-a3.22.1-s4.21.4-r4
-          # The published port accepts connections before smbd runs, so wait for smbd itself.
-          timeout 60 bash -c 'until docker logs samba 2>&1 | grep -q "smbd entered RUNNING state"; do sleep 1; done'
+          deploy/test/wait-for-samba.sh
       - name: Run the propagation test
         run: sudo --preserve-env=SMB_TEST_HOST,SMB_TEST_SHARE,SMB_TEST_USERNAME,SMB_TEST_PASSWORD deploy/test/propagation.sh
       - name: Show the Samba container and CIFS kernel logs
@@ -238,8 +237,7 @@ jobs:
             --env SAMBA_GLOBAL_CONFIG_server_SPACE_smb_SPACE_encrypt=required \
             --env 'SAMBA_VOLUME_CONFIG_nutest=[nutest]; path = /tmp; valid users = nutest; guest ok = no; read only = no; browseable = yes; smb encrypt = required' \
             ghcr.io/servercontainers/samba:smbd-only-a3.22.1-s4.21.4-r4
-          # The published port accepts connections before smbd runs, so wait for smbd itself.
-          timeout 60 bash -c 'until docker logs samba 2>&1 | grep -q "smbd entered RUNNING state"; do sleep 1; done'
+          deploy/test/wait-for-samba.sh
       - run: deploy/test/selinux-vm.sh out/*.tar.gz "$RUNNER_TEMP/alma9"
       - name: Show the Samba container and CIFS kernel logs
         if: failure()

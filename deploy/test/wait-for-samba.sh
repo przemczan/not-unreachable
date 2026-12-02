@@ -14,9 +14,9 @@ if ! command -v smbclient >/dev/null; then
 fi
 
 timeout 90 bash -c '
-  until smbclient "//$0/$1" -U "$2%$3" -m SMB3 --encrypt -c "ls" >/dev/null 2>&1; do sleep 1; done
+  until smbclient "//$0/$1" -U "$2%$3" -m SMB3 --client-protection=encrypt -c "ls" >/dev/null 2>&1; do sleep 1; done
 ' "$host" "$share" "$username" "$password" || {
   echo "::error::Samba did not accept an SMB3 session within 90 seconds" >&2
-  smbclient "//$host/$share" -U "$username%$password" -m SMB3 --encrypt -c "ls" || true
+  smbclient "//$host/$share" -U "$username%$password" -m SMB3 --client-protection=encrypt -c "ls" || true
   exit 1
 }

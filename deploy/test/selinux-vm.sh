@@ -50,7 +50,7 @@ if [[ ! -w /dev/kvm ]]; then
   echo "::warning::/dev/kvm is not available: the AlmaLinux 9 VM runs under plain QEMU emulation"
   accel=(-accel tcg -cpu max)
 fi
-qemu-system-x86_64 "${accel[@]}" -m 4096 -smp 2 -nographic -serial "file:$work/console.log" \
+qemu-system-x86_64 "${accel[@]}" -m 4096 -smp 2 -display none -serial "file:$work/console.log" \
   -drive "file=$work/disk.qcow2,if=virtio" -drive "file=$work/seed.iso,if=virtio,format=raw" \
   -nic "user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:$SSH_PORT-:22" \
   -daemonize -pidfile "$work/qemu.pid"

@@ -75,9 +75,11 @@ in_service bash -c 'printf probe > "$0" && [[ "$(cat "$0")" == probe ]] && rm --
 step "3. Checking the mount options and the helper's capabilities"
 options=$(findmnt --noheadings --output OPTIONS --mountpoint "$MOUNT_POINT")
 printf '    %s\n' "$options"
-for option in nosuid nodev noexec forceuid forcegid "uid=$uid" "gid=$gid" sign; do
+for option in nosuid nodev noexec forceuid forcegid "uid=$uid" "gid=$gid"; do
   [[ ",$options," == *",$option,"* ]] || fail "the mount lacks $option"
 done
+# Signing is always requested, but the kernel lists only seal when encryption is on, as it implies signing.
+[[ ",$options," == *",sign,"* || ",$options," == *",seal,"* ]] || fail "the mount has neither sign nor seal"
 capabilities=$(systemctl show --property=CapabilityBoundingSet --value "$UNIT")
 [[ "$(tr ' ' '\n' <<<"$capabilities" | sort | xargs)" == "cap_dac_override cap_dac_read_search cap_sys_admin" ]] ||
   fail "$UNIT's capability bounding set is \"$capabilities\""

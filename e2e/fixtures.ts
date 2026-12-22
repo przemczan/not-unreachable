@@ -12,7 +12,7 @@ import { MOCK_OIDC_CLIENT_ID, MOCK_OIDC_CLIENT_SECRET, MOCK_OIDC_ISSUER } from "
  * server does: only the SHA-256 of a 32-byte base64url token.
  */
 
-function e2eDirectory(): string {
+export function e2eDirectory(): string {
   const directory = process.env["NU_E2E_DIR"];
   if (directory === undefined || directory === "") throw new Error("NU_E2E_DIR is not set: run through playwright.config.ts.");
   return directory;
@@ -22,7 +22,7 @@ function databaseFile(): string {
   return join(e2eDirectory(), "data", "db", "not-unreachable.sqlite");
 }
 
-function withDatabase<T>(use: (database: DatabaseSync) => T): T {
+export function withDatabase<T>(use: (database: DatabaseSync) => T): T {
   const database = new DatabaseSync(databaseFile());
   try {
     database.exec("PRAGMA busy_timeout = 5000");
@@ -40,8 +40,8 @@ export const admin = {
   password: "correct horse battery staple 42",
 } as const;
 
-const newToken = (): string => randomBytes(32).toString("base64url");
-const hashToken = (token: string): string => createHash("sha256").update(token, "utf8").digest("hex");
+export const newToken = (): string => randomBytes(32).toString("base64url");
+export const hashToken = (token: string): string => createHash("sha256").update(token, "utf8").digest("hex");
 
 /** A first-run setup token, as `not-unreachable setup-link` issues it; answers the token for `/setup#<token>`. */
 export function seedFirstRunSetupToken(): string {

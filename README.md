@@ -11,7 +11,7 @@ a home server or a small office's, without handing them to a cloud service. It
 runs as one hardened systemd service behind a TLS reverse proxy (Caddy or
 nginx), on Debian, Ubuntu, Fedora or RHEL, on x86-64 or arm64.
 
-![The Files page, listing the folders of a resource](docs/screenshots/screenshot1.png)
+![The admin Dashboard, with counts, recent uploads and recent activity](docs/screenshots/screenshot1.png)
 
 ## Buy me a coffee
 
@@ -53,6 +53,7 @@ pnpm format:check       # Prettier (pnpm format fixes it)
 pnpm test               # unit and integration tests (Vitest)
 pnpm exec playwright install --with-deps chromium
 pnpm test:e2e           # end-to-end tests (Playwright), after pnpm build
+pnpm screenshots        # the light and dark screenshots in docs/screenshots, after pnpm build
 ```
 
 The code is a pnpm workspace: `apps/server` (Fastify), `apps/web` (React),

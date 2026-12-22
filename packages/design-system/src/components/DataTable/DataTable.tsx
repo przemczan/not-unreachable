@@ -10,7 +10,7 @@ const cellVariants = cva("border-b border-solid border-border-subtle px-4 tabula
   variants: {
     mono: { true: "type-mono", false: "type-body" },
     muted: { true: "text-fg-2", false: "text-fg-1" },
-    wrap: { true: "whitespace-normal", false: "whitespace-nowrap" },
+    wrap: { true: "py-2 whitespace-normal", false: "whitespace-nowrap" },
   },
 });
 

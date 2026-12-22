@@ -16,7 +16,8 @@
     "test": "vitest run",
     "test:helper-root": "vitest run --config deploy/mount-helper/vitest.root.config.ts",
     "test:smb": "vitest run --config apps/server/vitest.smb.config.ts",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "screenshots": "playwright test --config playwright.screenshots.config.ts"
   },
   "devDependencies": {
     "@playwright/test": "1.65.1",

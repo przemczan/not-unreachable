@@ -372,7 +372,7 @@ function FolderView({ token, link }: LinkViewProps) {
       key: "actions",
       header: <span className="sr-only">Actions</span>,
       align: "right",
-      width: 120,
+      width: 140,
       render: (entry) =>
         entry.kind === "file" ? (
           <ButtonLink

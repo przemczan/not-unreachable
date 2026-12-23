@@ -24,6 +24,7 @@ const GENUINE = {
   vers: "3.1.1",
   seal: true,
 };
+const GENUINE_NFS = { kind: "nfs", host: "genuine.local", exportPath: "/media", subfolder: "", vers: "4.2", tls: true };
 const HOSTILE = { ...GENUINE, host: "hostile.local" };
 
 let root: string;
@@ -200,6 +201,51 @@ describe("the helper as root", () => {
     expect(hosts).toEqual([]);
     expect(await readdir(join(root, "requests"))).toEqual([]);
     expect(await readdir(join(root, "mounts"))).toEqual([]);
+  });
+
+  it("mounts a genuine NFS request without a credentials file", async () => {
+    await writeOwned(requestPath(), GENUINE_NFS);
+    expect(await mount()).toBe(EXIT_CODES.ok);
+    expect(hosts).toEqual(["genuine.local:/media"]);
+    expect(await readdir(join(root, "requests"))).toEqual([]);
+    expect(await lstat(join(root, "credentials")).catch(() => undefined)).toBeUndefined();
+  });
+
+  it.each([
+    ["host", "genuine.local,suid"],
+    ["host", "genuine.local:/etc"],
+    ["host", "-osuid"],
+    ["exportPath", "/media,suid"],
+    ["exportPath", "/../etc"],
+    ["exportPath", "media"],
+    ["exportPath", "/media\n/etc"],
+    ["subfolder", "../../etc"],
+    ["subfolder", "a,dev"],
+    ["vers", "4.2,suid"],
+    ["vers", "3"],
+    ["tls", "true,suid"],
+    ["kind", "cifs"],
+    ["options", "suid,dev,exec"],
+    ["password", "secret"],
+  ])("refuses an NFS request with an injected %s %j without running mount.nfs4", async (field, value) => {
+    await writeOwned(requestPath(), { ...GENUINE_NFS, [field]: value });
+    expect(await mount()).toBe(EXIT_CODES.requestInvalid);
+    expect(hosts).toEqual([]);
+    expect(await readdir(join(root, "requests"))).toEqual([]);
+    expect(await readdir(join(root, "mounts"))).toEqual([]);
+  });
+
+  it("refuses an NFS request that is a symlink, owned by another user, or in a mount root the service user owns", async () => {
+    const target = join(root, "target.json");
+    await writeOwned(target, GENUINE_NFS);
+    await symlink(target, requestPath());
+    expect(await mount()).toBe(EXIT_CODES.requestRefused);
+    await writeOwned(requestPath(), GENUINE_NFS, { uid: 65533 });
+    expect(await mount()).toBe(EXIT_CODES.requestRefused);
+    await chown(dependencies.mountRoot, SERVICE.uid, SERVICE.gid);
+    await writeOwned(requestPath(), GENUINE_NFS);
+    expect(await mount()).toBe(EXIT_CODES.internal);
+    expect(hosts).toEqual([]);
   });
 
   it("refuses an option smuggled in as an extra field", async () => {

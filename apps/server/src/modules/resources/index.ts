@@ -14,9 +14,11 @@ import { createLocalFolderKind, DEFAULT_MOUNT_ROOT, DEFAULT_RELEASE_DIR, type Al
 import { DEFAULT_MOUNT_REQUESTS_DIR } from "./mount-requests.ts";
 import { createMountRetries } from "./mount-retries.ts";
 import { createSystemctlMountRunner, type MountRunner } from "./mount-runner.ts";
+import { createNfsShareKind } from "./nfs-share.ts";
 import { createResourcesRepository } from "./repository.ts";
 import type { ResourceRow } from "./schema.ts";
-import { createResourcesServiceWith, type ResourcesService } from "./service.ts";
+import { createResourcesServiceWith, type ResourcesService, type ResourcesServiceDependencies } from "./service.ts";
+import type { ShareMountDependencies } from "./share-mount.ts";
 import { createSmbShareKind } from "./smb-share.ts";
 
 export {
@@ -80,12 +82,16 @@ export {
 export {
   DEFAULT_MOUNT_REQUESTS_DIR,
   deleteMountRequest,
-  isCifsMount,
+  isMounted,
   MOUNT_INFO_PATH,
+  mountAnswers,
   parseMountInfo,
   writeMountRequest,
   type MountInfoEntry,
   type MountRequest,
+  type NfsMountRequest,
+  type ShareFileSystem,
+  type SmbMountRequest,
 } from "./mount-requests.ts";
 export { createMountRetries, RESOURCE_MOUNT_RETRIES_JOB, scheduleResourceRetries, type MountRetries } from "./mount-retries.ts";
 export {
@@ -100,9 +106,11 @@ export {
   type MountRunner,
   type SystemctlMountRunnerDependencies,
 } from "./mount-runner.ts";
+export { createNfsShareKind } from "./nfs-share.ts";
 export { createAllowFolderHandlers, createResourcesHandlers, type AllowFolderRoutes, type ResourcesRoutes } from "./routes.ts";
 export { homes, resources, type ResourceRow } from "./schema.ts";
 export type { HomePlace, HomeRootChange, ResourceCounts, ResourcesService } from "./service.ts";
+export type { ShareMountDependencies } from "./share-mount.ts";
 export { createSmbShareKind, type SmbShareDependencies } from "./smb-share.ts";
 export {
   addFolderToDropIn,
@@ -154,7 +162,7 @@ export function forbiddenRootsOf(options: ResourceRootsOptions): ForbiddenRoots 
   };
 }
 
-/** What the kinds need besides the folders: `smb` stores an encrypted password and audits failed mounts. */
+/** What the kinds need besides the folders: `smb` stores an encrypted password, and both kinds of share audit failed mounts. */
 export interface ResourceKindsDependencies {
   readonly secrets: Secrets | undefined;
   readonly audit: AuditService;
@@ -163,25 +171,27 @@ export interface ResourceKindsDependencies {
   readonly findResource: (id: string) => ResourceRow | undefined;
 }
 
-/** Every registered kind of resource: `local` folders and `smb` shares. */
+/** Every registered kind of resource: `local` folders, and `smb` and `nfs` shares. */
 export function createResourceKinds(options: ResourceRootsOptions, dependencies: ResourceKindsDependencies): ResourceKindRegistry {
   const forbiddenRoots = forbiddenRootsOf(options);
   const fixRoot = options.fixRoot === undefined ? {} : { fixRoot: options.fixRoot };
   const allowFromUi = options.allowFromUi === undefined ? {} : { allowFromUi: options.allowFromUi };
+  const runner = options.mountRunner ?? createSystemctlMountRunner({ logger: dependencies.logger });
+  /** For one kind: each keeps its own retries. */
+  const shareMounts = (): ShareMountDependencies => ({
+    audit: dependencies.audit,
+    logger: dependencies.logger,
+    mountRoot: forbiddenRoots.mountRoot,
+    requestsDir: options.mountRequestsDir ?? DEFAULT_MOUNT_REQUESTS_DIR,
+    runner,
+    retries: createMountRetries(dependencies.clock),
+    ...(options.mountInfoPath === undefined ? {} : { mountInfoPath: options.mountInfoPath }),
+    ...fixRoot,
+  });
   return {
     local: createLocalFolderKind({ forbiddenRoots, ...fixRoot, ...allowFromUi }),
-    smb: createSmbShareKind({
-      secrets: dependencies.secrets,
-      audit: dependencies.audit,
-      logger: dependencies.logger,
-      mountRoot: forbiddenRoots.mountRoot,
-      requestsDir: options.mountRequestsDir ?? DEFAULT_MOUNT_REQUESTS_DIR,
-      runner: options.mountRunner ?? createSystemctlMountRunner({ logger: dependencies.logger }),
-      retries: createMountRetries(dependencies.clock),
-      findResource: dependencies.findResource,
-      ...(options.mountInfoPath === undefined ? {} : { mountInfoPath: options.mountInfoPath }),
-      ...fixRoot,
-    }),
+    smb: createSmbShareKind({ ...shareMounts(), secrets: dependencies.secrets, findResource: dependencies.findResource }),
+    nfs: createNfsShareKind(shareMounts()),
   };
 }
 
@@ -197,11 +207,17 @@ export interface ResourcesDependencies {
   readonly kinds?: ResourceKindRegistry;
 }
 
+/** The IDs the service runs as; Node has them on every platform it runs on in production. */
+function currentUser(): ResourcesServiceDependencies["serviceUser"] {
+  return { uid: process.getuid?.() ?? 0, gid: process.getgid?.() ?? 0 };
+}
+
 export function createResourcesService({ db, clock, logger, audit, secrets, roots, kinds }: ResourcesDependencies): ResourcesService {
   const repository = createResourcesRepository(db);
   return createResourcesServiceWith({
     repository,
     kinds: kinds ?? createResourceKinds(roots, { secrets, audit, clock, logger, findResource: (id) => repository.findResource(id) }),
+    serviceUser: currentUser(),
     audit,
     clock,
     logger,

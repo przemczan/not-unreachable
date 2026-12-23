@@ -7,7 +7,7 @@ import { passkeyAuthenticationResponseSchema } from "./webauthn.ts";
  * The kinds of resource (domain.md, Glossary). Each kind is one branch of the discriminated unions
  * below, so a new kind adds its branch without changing the others.
  */
-export const resourceKinds = ["local", "smb"] as const;
+export const resourceKinds = ["local", "smb", "nfs"] as const;
 export type ResourceKind = (typeof resourceKinds)[number];
 
 export const resourceStates = ["available", "unavailable"] as const;
@@ -52,10 +52,24 @@ export const allowFolderRefusals = [
 export type AllowFolderRefusal = (typeof allowFolderRefusals)[number];
 
 /**
- * Why an SMB share couldn't be mounted, from the mount helper's exit code (smb.md, "What happens
+ * Why an SMB or NFS share can't be used, from the mount helper's exit code (smb.md, "What happens
  * underneath"); `helper-unavailable` when systemd didn't run the helper at all.
  */
-export const shareFailures = ["auth", "unreachable", "no-share", "not-supported", "mount-failed", "helper-unavailable"] as const;
+export const shareFailures = [
+  /** SMB only: the user name or password. */
+  "auth",
+  "unreachable",
+  "no-share",
+  "not-supported",
+  "mount-failed",
+  "helper-unavailable",
+  /** NFS only: the server doesn't let this host in, or a TLS certificate was refused. */
+  "access-denied",
+  /** NFS only: this host has no NFS client. */
+  "client-missing",
+  /** It mounted, but the service can't write to it; a folder's own reason is `not-writable`. */
+  "share-not-writable",
+] as const;
 export type ShareFailure = (typeof shareFailures)[number];
 
 export function isShareFailure(reason: string): reason is ShareFailure {
@@ -96,14 +110,15 @@ export function smbEncrypts(protocol: SmbProtocol, encrypt: boolean): boolean {
   return encrypt && protocol !== "2.1";
 }
 
-// The SMB fields' rules, which keep any field from adding a mount option (no `,` or `=`). The
+// The shares' field rules, which keep any field from adding a mount option (no `,` or `=`). The
 // mount helper checks them again itself and never trusts the app (smb.md, "Validation").
-const SMB_HOST_NAME = /^[A-Za-z0-9.-]{1,253}$/;
+// No leading `-`, which a mount program could read as an option.
+const HOST_NAME = /^(?!-)[A-Za-z0-9.-]{1,253}$/;
 const IPV4 = /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/;
 const SMB_SHARE_SEGMENT = /^[^/\\:*?"<>|,=\p{Cc}]{1,80}$/u;
-const SMB_FOLDER_SEGMENT = /^[^/\\:*?"<>|,=\p{Cc}]{1,255}$/u;
+const SHARE_FOLDER_SEGMENT = /^[^/\\:*?"<>|,=\p{Cc}]{1,255}$/u;
 const SMB_ACCOUNT_NAME = /^[^,=\p{Cc}]{1,104}$/u;
-export const SMB_SUBFOLDER_MAX_CHARACTERS = 1024;
+export const SHARE_SUBFOLDER_MAX_CHARACTERS = 1024;
 export const SMB_PASSWORD_MAX_CHARACTERS = 256;
 
 const IPV6 = z.ipv6();
@@ -114,25 +129,25 @@ function isIpv6(text: string): boolean {
 
 const notDots = (segment: string): boolean => segment !== "." && segment !== "..";
 
+/** `/`-separated folder names, with no empty one. */
+const isFolderPath = (path: string): boolean => path.split("/").every((segment) => SHARE_FOLDER_SEGMENT.test(segment) && notDots(segment));
+
 /** A host name, an IPv4 address or an IPv6 address (without brackets). */
-export const smbHostSchema = z
+export const shareHostSchema = z
   .string()
   .trim()
-  .refine((host) => SMB_HOST_NAME.test(host) || IPV4.test(host) || isIpv6(host), "Enter a host name or an IP address");
+  .refine((host) => HOST_NAME.test(host) || IPV4.test(host) || isIpv6(host), "Enter a host name or an IP address");
 export const smbShareSchema = z
   .string()
   .trim()
   .refine((share) => SMB_SHARE_SEGMENT.test(share) && notDots(share), "Enter the share's name, without slashes");
 /** A folder inside the share, `/` between its segments; empty for the share's top folder. */
-export const smbSubfolderSchema = z
+export const shareSubfolderSchema = z
   .string()
   .trim()
-  .max(SMB_SUBFOLDER_MAX_CHARACTERS)
+  .max(SHARE_SUBFOLDER_MAX_CHARACTERS)
   .transform((folder) => folder.replace(/^\/+|\/+$/g, ""))
-  .refine(
-    (folder) => folder === "" || folder.split("/").every((segment) => SMB_FOLDER_SEGMENT.test(segment) && notDots(segment)),
-    "Enter a folder inside the share, such as Photos/2026",
-  );
+  .refine((folder) => folder === "" || isFolderPath(folder), "Enter a folder inside the share, such as Photos/2026");
 export const smbUsernameSchema = z.string().trim().regex(SMB_ACCOUNT_NAME, "Enter the user name, without commas or =");
 export const smbDomainSchema = z
   .string()
@@ -143,6 +158,23 @@ export const smbPasswordSchema = z
   .min(1)
   .max(SMB_PASSWORD_MAX_CHARACTERS)
   .refine((password) => !/[\0\r\n]/.test(password), "The password can't hold a line break");
+
+/** The NFS versions the admin can pick, all of NFSv4; 4.2 unless the server is older. */
+export const nfsProtocols = ["4.2", "4.1", "4.0"] as const;
+export type NfsProtocol = (typeof nfsProtocols)[number];
+export const DEFAULT_NFS_PROTOCOL: NfsProtocol = "4.2";
+export const NFS_EXPORT_PATH_MAX_CHARACTERS = 1024;
+
+/** The path the NFS server exports, from its root: `/volume1/media`, or `/` for the server's top export. */
+export const nfsExportPathSchema = z
+  .string()
+  .trim()
+  .max(NFS_EXPORT_PATH_MAX_CHARACTERS)
+  .transform((path) => (path.startsWith("/") ? path.replace(/\/+$/, "") || "/" : path))
+  .refine(
+    (path) => path === "/" || (path.startsWith("/") && isFolderPath(path.slice(1))),
+    "Enter the path the server exports, starting with /, such as /volume1/media",
+  );
 
 const resourceFields = {
   id: z.uuid(),
@@ -179,8 +211,21 @@ export const smbResourceSchema = z.strictObject({
   smbPasswordSet: z.boolean(),
 });
 
+/** An NFS share has no sign-in: the server decides by this host's address and the service's user ID (nfs.md). */
+export const nfsResourceSchema = z.strictObject({
+  ...resourceFields,
+  kind: z.literal("nfs"),
+  host: z.string(),
+  exportPath: z.string(),
+  /** Empty for the export's top folder. */
+  subfolder: z.string(),
+  protocol: z.enum(nfsProtocols),
+  /** Whether traffic is encrypted (NFS over TLS). */
+  encrypt: z.boolean(),
+});
+
 /** A resource as the admin interface shows it; never a secret (an SMB password is write-only). */
-export const resourceSchema = z.discriminatedUnion("kind", [localResourceSchema, smbResourceSchema]);
+export const resourceSchema = z.discriminatedUnion("kind", [localResourceSchema, smbResourceSchema, nfsResourceSchema]);
 export type Resource = z.infer<typeof resourceSchema>;
 
 /** The resource (and the folder inside it) that holds every user's home. */
@@ -195,6 +240,8 @@ export const resourceListSchema = z.strictObject({
   resources: z.array(resourceSchema),
   /** Null until the admin picks one; until then, users can't be invited. */
   homeRoot: homeRootSchema.nullable(),
+  /** The user the service runs as: the IDs an NFS server must let write (nfs.md). */
+  serviceUser: z.strictObject({ uid: z.int().min(0), gid: z.int().min(0) }),
 });
 export type ResourceList = z.infer<typeof resourceListSchema>;
 
@@ -206,9 +253,9 @@ export const newLocalResourceSchema = z.strictObject({
 
 /** An SMB share's connection settings, as Add resource and Test connection send them. */
 const smbConnectionFields = {
-  host: smbHostSchema,
+  host: shareHostSchema,
   share: smbShareSchema,
-  subfolder: smbSubfolderSchema.default(""),
+  subfolder: shareSubfolderSchema.default(""),
   username: smbUsernameSchema,
   domain: smbDomainSchema.default(""),
   protocol: z.enum(smbProtocols).default(DEFAULT_SMB_PROTOCOL),
@@ -223,7 +270,23 @@ export const newSmbResourceSchema = z.strictObject({
   password: smbPasswordSchema,
 });
 
-export const newResourceSchema = z.discriminatedUnion("kind", [newLocalResourceSchema, newSmbResourceSchema]);
+/** An NFS share's connection settings, as Add resource and Test connection send them. */
+const nfsConnectionFields = {
+  host: shareHostSchema,
+  exportPath: nfsExportPathSchema,
+  subfolder: shareSubfolderSchema.default(""),
+  protocol: z.enum(nfsProtocols).default(DEFAULT_NFS_PROTOCOL),
+  /** Off by default: few NFS servers are set up for TLS. */
+  encrypt: z.boolean().default(false),
+};
+
+export const newNfsResourceSchema = z.strictObject({
+  kind: z.literal("nfs"),
+  name: resourceNameSchema,
+  ...nfsConnectionFields,
+});
+
+export const newResourceSchema = z.discriminatedUnion("kind", [newLocalResourceSchema, newSmbResourceSchema, newNfsResourceSchema]);
 export type NewResource = z.infer<typeof newResourceSchema>;
 
 /** The fields to change; `kind` names the resource's kind, which never changes. */
@@ -237,9 +300,9 @@ export const localResourceChangeSchema = z.strictObject({
 export const smbResourceChangeSchema = z.strictObject({
   kind: z.literal("smb"),
   name: resourceNameSchema.optional(),
-  host: smbHostSchema.optional(),
+  host: shareHostSchema.optional(),
   share: smbShareSchema.optional(),
-  subfolder: smbSubfolderSchema.optional(),
+  subfolder: shareSubfolderSchema.optional(),
   username: smbUsernameSchema.optional(),
   domain: smbDomainSchema.optional(),
   protocol: z.enum(smbProtocols).optional(),
@@ -247,7 +310,22 @@ export const smbResourceChangeSchema = z.strictObject({
   password: smbPasswordSchema.optional(),
 });
 
-export const resourceChangeSchema = z.discriminatedUnion("kind", [localResourceChangeSchema, smbResourceChangeSchema]);
+/** A connection field changed remounts the share. */
+export const nfsResourceChangeSchema = z.strictObject({
+  kind: z.literal("nfs"),
+  name: resourceNameSchema.optional(),
+  host: shareHostSchema.optional(),
+  exportPath: nfsExportPathSchema.optional(),
+  subfolder: shareSubfolderSchema.optional(),
+  protocol: z.enum(nfsProtocols).optional(),
+  encrypt: z.boolean().optional(),
+});
+
+export const resourceChangeSchema = z.discriminatedUnion("kind", [
+  localResourceChangeSchema,
+  smbResourceChangeSchema,
+  nfsResourceChangeSchema,
+]);
 export type ResourceChange = z.infer<typeof resourceChangeSchema>;
 
 export const localFolderCheckRequestSchema = z.strictObject({
@@ -272,7 +350,17 @@ export const smbConnectionCheckRequestSchema = z
     path: ["password"],
   });
 
-export const resourceCheckRequestSchema = z.discriminatedUnion("kind", [localFolderCheckRequestSchema, smbConnectionCheckRequestSchema]);
+/** "Test connection" for an NFS share; there is no stored secret, so it never needs the saved resource. */
+export const nfsConnectionCheckRequestSchema = z.strictObject({
+  kind: z.literal("nfs"),
+  ...nfsConnectionFields,
+});
+
+export const resourceCheckRequestSchema = z.discriminatedUnion("kind", [
+  localFolderCheckRequestSchema,
+  smbConnectionCheckRequestSchema,
+  nfsConnectionCheckRequestSchema,
+]);
 export type ResourceCheckRequest = z.infer<typeof resourceCheckRequestSchema>;
 
 /**
@@ -347,7 +435,7 @@ export const changeResourceRoute = defineRoute({
 });
 
 /**
- * Forgets the resource (an SMB share is unmounted); nothing on disk or on the share is ever deleted.
+ * Forgets the resource (a share is unmounted); nothing on disk or on the share is ever deleted.
  * Refused for the home root's resource.
  */
 export const removeResourceRoute = defineRoute({

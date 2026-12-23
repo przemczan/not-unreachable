@@ -1,7 +1,7 @@
 # NotUnreachable design
 
 NotUnreachable is a self-hosted, multi-user file-sharing app, safe to expose
-to the Internet. One **admin** maps local folders and SMB shares as
+to the Internet. One **admin** maps local folders, SMB shares and NFS shares as
 **resources**, browses and manages all of them, and hands out **share links**.
 Invited **users** each get a **home** folder, and see nothing else. The admin
 signs in with a password, set at first run through a one-time setup link and
@@ -22,7 +22,7 @@ Browser ──HTTPS──▶ Caddy / nginx ──HTTP 127.0.0.1:8480──▶ no
                                                            ├─ /*             the React SPA (admin + user interfaces, share page)
                                                            ├─ SQLite (WAL)   /var/lib/not-unreachable/db
                                                            ├─ local folders  allowed through ReadWritePaths
-                                                           └─ SMB shares     kernel cifs mounts, made by a root helper via polkit
+                                                           └─ SMB, NFS       kernel cifs and nfs4 mounts, made by a root helper via polkit
 ```
 
 - **One process, one origin.** The Fastify server serves both the API and the
@@ -41,7 +41,8 @@ Browser ──HTTPS──▶ Caddy / nginx ──HTTP 127.0.0.1:8480──▶ no
   systemd `LoadCredential=`.
 - **SMB through the kernel.** No maintained Node SMB client speaks SMB 3.1.1
   with encryption. A small root helper, which the service may start only for
-  its own mount units, mounts shares with fixed, safe options.
+  its own mount units, mounts shares with fixed, safe options. NFS shares
+  (version 4, with optional TLS) go the same way.
 
 ## Parts
 
@@ -52,6 +53,7 @@ Browser ──HTTPS──▶ Caddy / nginx ──HTTP 127.0.0.1:8480──▶ no
 | [domain.md](domain.md) | Glossary in the UI's words, the admin/user split, server modules and their dependency direction, path safety, uploads, main tables, API style |
 | [threat-model.md](threat-model.md) | Assets, trust boundaries, attackers, and threats T1–T15, each with a testable mitigation and its owner Task |
 | [smb.md](smb.md) | OS mounts vs a userspace client, the choice, privileges, and how the admin adds a share at runtime |
+| [nfs.md](nfs.md) | What is different for NFS shares: versions, permissions, TLS, mount options, and what happens when a server goes away |
 | [deployment.md](deployment.md) | systemd unit and hardening, TLS behind Caddy or nginx, trusted proxies, config/secret/data paths, first admin, backups |
 | [../security/review.md](../security/review.md) | The security review: scope and method, findings with CVSS 4.0 and their regression tests, the T1–T15 checklist, ZAP scans and probes, the supply chain, and the full ASVS 5.0 L2 table |
 
@@ -82,6 +84,7 @@ What each root script runs:
 | `pnpm test:e2e` | `playwright test` against the built server. It needs Playwright's browsers, so it runs in CI and is not part of the Project's Test command. |
 | `pnpm test:helper-root` | the mount helper's tests against hostile request files (`deploy/mount-helper/test-root/`). They need root, so they run only in the CI job `mount-helper-root`. |
 | `pnpm test:smb` | the SMB integration test (`apps/server/src/**/*.smb.test.ts`): add share, upload, Range download, delete, remove share against a Samba container that requires SMB 3.1.1 with encryption, through the installed helper, unit and polkit rule. It needs root, the `cifs` kernel module and a container runtime, so it runs only in the CI job `smb`. |
+| `pnpm test:nfs` | the NFS integration test (`apps/server/src/**/*.nfs.test.ts`): the same steps, plus NFS over TLS and an outage, against a kernel NFS server. It needs root and the `nfs` kernel module, so it runs only in the CI job `nfs`. |
 
 ## Task map
 

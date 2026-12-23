@@ -41,7 +41,7 @@ function removeErrorOf(error: unknown): string {
 }
 
 function removedDescriptionOf(resource: Resource): string {
-  return resource.kind === "smb" ? "Its folders and files stay on the share." : "Its folder and files stay on the server.";
+  return resource.kind === "local" ? "Its folder and files stay on the server." : "Its folders and files stay on the share.";
 }
 
 /** A local folder's path or a share's address, with the warning for a share that isn't encrypted. */
@@ -184,6 +184,11 @@ export function ResourcesPage() {
           icon: <Icon name="hard-drive" size={14} />,
           onSelect: () => setDrawer({ mode: "add", kind: "smb" }),
         },
+        {
+          label: resourceKindLabels.nfs,
+          icon: <Icon name="hard-drive" size={14} />,
+          onSelect: () => setDrawer({ mode: "add", kind: "nfs" }),
+        },
       ]}
     />
   );
@@ -222,7 +227,7 @@ export function ResourcesPage() {
               <EmptyState
                 icon="hard-drive"
                 title="No resources yet"
-                description="Add a folder on the server or an SMB share for NotUnreachable to keep users' files in."
+                description="Add a folder on the server or a network share for NotUnreachable to keep users' files in."
                 action={addResource}
               />
             }
@@ -232,7 +237,7 @@ export function ResourcesPage() {
 
       {query.data !== undefined && <HomeRootCard resources={query.data.resources} homeRoot={query.data.homeRoot} />}
 
-      <ResourceDrawer state={drawer} onClose={() => setDrawer(null)} />
+      <ResourceDrawer state={drawer} serviceUser={query.data?.serviceUser} onClose={() => setDrawer(null)} />
 
       <Dialog
         open={removing !== null}
@@ -240,9 +245,9 @@ export function ResourcesPage() {
         tone="danger"
         title={removing === null ? undefined : `Remove ${removing.name}?`}
         description={
-          removing?.kind === "smb"
-            ? "NotUnreachable unmounts the share and stops using it. Nothing on the share is deleted: its folders and files stay where they are."
-            : "NotUnreachable stops using this resource. Nothing on disk is deleted: the folder and its files stay on the server."
+          removing === null || removing.kind === "local"
+            ? "NotUnreachable stops using this resource. Nothing on disk is deleted: the folder and its files stay on the server."
+            : "NotUnreachable unmounts the share and stops using it. Nothing on the share is deleted: its folders and files stay where they are."
         }
         actions={
           <>

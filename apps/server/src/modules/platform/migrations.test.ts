@@ -116,6 +116,7 @@ describe("migrateDatabase", () => {
       "0010_share_link_access",
       "0011_invitation_email_options",
       "0012_updates",
+      "0013_nfs_shares",
     ]);
     const ids = (table: string) => sqlite.prepare(`SELECT id FROM ${table}`).all();
     expect(ids("users")).toEqual([{ id: "u1" }]);

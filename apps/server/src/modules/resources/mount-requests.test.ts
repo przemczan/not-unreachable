@@ -2,7 +2,7 @@ import { existsSync, readFileSync, statSync, symlinkSync, writeFileSync } from "
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { makeStorageRoot, writeMountInfo } from "../../test-support/index.ts";
-import { deleteMountRequest, isCifsMount, parseMountInfo, writeMountRequest, type MountRequest } from "./index.ts";
+import { deleteMountRequest, isMounted, mountAnswers, parseMountInfo, writeMountRequest, type MountRequest } from "./index.ts";
 
 const ID = "01900000-0000-7000-8000-0000000000ab";
 const request: MountRequest = {
@@ -70,14 +70,20 @@ describe("the mount requests", () => {
     ]);
   });
 
-  it("answers whether a path is a cifs mount now", async () => {
+  it("answers whether a path is a mount of the type now", async () => {
     const file = join(storage.dir, "mountinfo");
     writeMountInfo(file, ["/srv/mounts/a b"]);
-    expect(await isCifsMount("/srv/mounts/a b", file)).toBe(true);
-    expect(await isCifsMount("/srv/mounts/a", file)).toBe(false);
-    expect(await isCifsMount("/", file)).toBe(false);
+    expect(await isMounted("/srv/mounts/a b", "cifs", file)).toBe(true);
+    expect(await isMounted("/srv/mounts/a", "cifs", file)).toBe(false);
+    expect(await isMounted("/", "cifs", file)).toBe(false);
+    expect(await isMounted("/srv/mounts/a b", "nfs4", file)).toBe(false);
     // Something mounted over the share hides it.
     writeFileSync(file, `${readFileSync(file, "utf8")}200 100 0:60 / /srv/mounts/a\\040b rw - tmpfs tmpfs rw\n`);
-    expect(await isCifsMount("/srv/mounts/a b", file)).toBe(false);
+    expect(await isMounted("/srv/mounts/a b", "cifs", file)).toBe(false);
+  });
+
+  it("answers whether what is mounted at a path answers", async () => {
+    expect(await mountAnswers(storage.dir)).toBe(true);
+    expect(await mountAnswers(join(storage.dir, "gone"))).toBe(false);
   });
 });

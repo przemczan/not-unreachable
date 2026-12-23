@@ -26,6 +26,7 @@ import { callRoute } from "../../test-support/sessions.ts";
 import { fixRoot, type FixedRoot } from "../storage/index.ts";
 
 const resourceKeys = Object.keys(localResourceSchema.shape).toSorted();
+const serviceUser = { uid: process.getuid?.(), gid: process.getgid?.() };
 
 describe("the resources routes", () => {
   let storage: ReturnType<typeof makeStorageRoot>;
@@ -94,7 +95,7 @@ describe("the resources routes", () => {
 
     const list = await call(routes.listResources);
     expect(list.statusCode).toBe(200);
-    expect(resourceListSchema.parse(list.json())).toEqual({ resources: [added], homeRoot: null });
+    expect(resourceListSchema.parse(list.json())).toEqual({ resources: [added], homeRoot: null, serviceUser });
 
     const got = await call(routes.getResource, { params: added.id });
     expect(Object.keys(got.json()).toSorted()).toEqual(resourceKeys);

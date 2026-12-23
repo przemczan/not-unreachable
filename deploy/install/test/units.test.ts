@@ -21,6 +21,7 @@ const serviceUnit = readRepoFile("deploy/systemd/not-unreachable.service");
 const backupUnit = readRepoFile("deploy/systemd/not-unreachable-backup.service");
 const backupTimer = readRepoFile("deploy/systemd/not-unreachable-backup.timer");
 const allowFolderUnit = readRepoFile("deploy/systemd/not-unreachable-allow-folder.service");
+const mountUnit = readRepoFile("deploy/systemd/not-unreachable-mount@.service");
 const updateUnit = readRepoFile("deploy/systemd/not-unreachable-update.service");
 const updateApplyUnit = readRepoFile("deploy/systemd/not-unreachable-update-apply.service");
 
@@ -48,6 +49,7 @@ const SERVICE_ONLY = new Set([
   "RuntimeDirectoryMode",
   "Restart",
   "RestartSec",
+  "TimeoutStartSec",
   "TimeoutStopSec",
   "RemoveIPC",
   "LimitNOFILE",
@@ -66,6 +68,11 @@ describe("not-unreachable.service", () => {
     expect(service).toContain("User=not-unreachable");
     expect(service).toContain("LoadCredential=master.key:/etc/not-unreachable/credentials/master.key");
   });
+
+  it("has longer to start than a lost share holds the startup check, and less than the update helper waits", () => {
+    // Up to 150 seconds (LOST_REQUEST_LIMIT_MS of the NFS integration test); RESTART_TIMEOUT of update-helper.mts is 5 minutes.
+    expect(settings(serviceUnit, "Service")).toContain("TimeoutStartSec=4min");
+  });
 });
 
 describe("the backup unit and timer", () => {
@@ -81,6 +88,16 @@ describe("the backup unit and timer", () => {
     );
     const backup = settings(backupUnit, "Service").filter((setting) => !["Type", "ExecStart", "TimeoutStartSec"].includes(keyOf(setting)));
     expect(backup).toEqual(expected);
+  });
+});
+
+describe("the mount helper's unit", () => {
+  it("has the three capabilities and four address families mounting needs, and no namespace of its own", () => {
+    expect(values(mountUnit, "Service", "CapabilityBoundingSet")).toEqual(["CAP_SYS_ADMIN", "CAP_DAC_OVERRIDE", "CAP_DAC_READ_SEARCH"]);
+    expect(values(mountUnit, "Service", "RestrictAddressFamilies")).toEqual(["AF_UNIX", "AF_INET", "AF_INET6", "AF_NETLINK"]);
+    expect(settings(mountUnit, "Service").map(keyOf)).not.toEqual(
+      expect.arrayContaining([expect.stringMatching(/^(Protect(System|Home)|Private(Tmp|Devices)|ReadOnlyPaths)$/u)]),
+    );
   });
 });
 

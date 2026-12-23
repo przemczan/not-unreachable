@@ -80,6 +80,8 @@ export interface ResourceKindDefinition<K extends ResourceKind = ResourceKind> {
   deactivate(id: string): Promise<void>;
   /** "Check folder" or "Test connection": whether `prepare` would accept the settings; keeps nothing. */
   test(input: Extract<ResourceCheckRequest, { kind: K }>): Promise<ResourceCheck>;
+  /** Whether an available resource still answers; always, for a kind that no server stands behind. */
+  isReachable(row: ResourceRow): Promise<boolean>;
   /** After every row of the kind was activated at startup. */
   onStartup(rows: readonly ResourceRow[]): Promise<void>;
   /** The unavailable resources whose next automatic retry is due now; none for a kind that never retries. */

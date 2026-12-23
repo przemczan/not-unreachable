@@ -2,22 +2,24 @@
 # Installs a release tarball on AlmaLinux 9 with SELinux enforcing, in a QEMU VM, then runs the
 # mount propagation test there (the Install workflow's job `install-selinux`; docs/design/smb.md,
 # "Mount propagation and the hardened service"). It uses KVM when /dev/kvm is there and says so when it falls back to
-# plain emulation, which is far slower. The SMB share is the Samba container on the runner, which
-# the VM reaches as 10.0.2.2 (QEMU's user network).
+# plain emulation, which is far slower. The SMB share is the Samba container on the runner and the
+# NFS one the runner's own server (nfs-server.sh), which the VM reaches as 10.0.2.2 (QEMU's user
+# network).
 #
 #   selinux-vm.sh <release tarball> <work dir>
 #
-# SMB_TEST_SHARE, SMB_TEST_USERNAME and SMB_TEST_PASSWORD name the share. It needs qemu-system-x86,
+# SMB_TEST_SHARE, SMB_TEST_USERNAME and SMB_TEST_PASSWORD name the SMB share, NFS_TEST_EXPORT the NFS
+# export, which must belong to the installer's default service user ID, 2000. It needs qemu-system-x86,
 # qemu-utils and cloud-image-utils.
 set -euo pipefail
 
 (($# == 2)) || {
-  sed -n '8p' "$0" >&2
+  sed -n '9p' "$0" >&2
   exit 2
 }
 tarball="$1" work="$2"
 [[ -f "$tarball" ]] || { echo "error: $tarball is missing" >&2; exit 1; }
-: "${SMB_TEST_SHARE:?}" "${SMB_TEST_USERNAME:?}" "${SMB_TEST_PASSWORD:?}"
+: "${SMB_TEST_SHARE:?}" "${SMB_TEST_USERNAME:?}" "${SMB_TEST_PASSWORD:?}" "${NFS_TEST_EXPORT:?}"
 
 readonly IMAGE_BASE=https://repo.almalinux.org/almalinux/9/cloud/x86_64/images
 readonly IMAGE=AlmaLinux-9-GenericCloud-latest.x86_64.qcow2
@@ -77,6 +79,9 @@ vm "tar --extract --gzip --file $name.tar.gz && cd $name && sudo ./install.sh --
 echo "==> Running the propagation test against the runner's Samba"
 vm "sudo SMB_TEST_HOST=10.0.2.2 SMB_TEST_SHARE='$SMB_TEST_SHARE' SMB_TEST_USERNAME='$SMB_TEST_USERNAME' \
   SMB_TEST_PASSWORD='$SMB_TEST_PASSWORD' bash ./propagation.sh"
+
+echo "==> Running the propagation test against the runner's NFS server"
+vm "sudo NFS_TEST_HOST=10.0.2.2 NFS_TEST_EXPORT='$NFS_TEST_EXPORT' bash ./propagation.sh nfs"
 
 echo "==> Checking for SELinux denials"
 denials=$(vm "sudo ausearch --message AVC,USER_AVC --start boot 2>/dev/null || true")

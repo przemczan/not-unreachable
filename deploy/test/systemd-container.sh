@@ -81,6 +81,17 @@ in_container getent passwd not-unreachable | grep -qE ':(/usr/sbin/nologin|/sbin
 # shellcheck disable=SC2016 # expanded inside the container.
 ids=$(in_container bash -c 'printf "%s:%s" "$(id -u not-unreachable)" "$(getent group not-unreachable | cut -d: -f3)"')
 [[ "$ids" == 2000:2000 ]] || { echo "::error::the service user has UID:GID $ids, not 2000:2000" >&2; exit 1; }
+# The NFS client is there, without the rpcbind its package brings along: nothing listens on port 111.
+in_container bash -c 'command -v mount.nfs4' >/dev/null || { echo "::error::mount.nfs4 is not installed" >&2; exit 1; }
+if in_container systemctl is-active --quiet rpcbind.service rpcbind.socket ||
+  in_container systemctl is-enabled --quiet rpcbind.service rpcbind.socket; then
+  echo "::error::rpcbind is still enabled or running" >&2
+  exit 1
+fi
+# Debian 12 has no ktls-utils.
+if [[ "$distribution" != debian-12 ]]; then
+  in_container systemctl is-enabled --quiet tlshd.service || { echo "::error::tlshd is not enabled" >&2; exit 1; }
+fi
 # Type=notify: the service is listening once it is active.
 in_container bash -c 'exec 3<>/dev/tcp/127.0.0.1/8480'
 

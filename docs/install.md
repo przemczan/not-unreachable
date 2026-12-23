@@ -2,7 +2,7 @@
 
 NotUnreachable runs on one Linux server as a hardened systemd service, behind a
 TLS reverse proxy (Caddy or nginx) that you run. The installer sets up
-everything else: Node 24, the packages SMB shares need, a dedicated service
+everything else: Node 24, the packages SMB and NFS shares need, a dedicated service
 user, the folders, the master key, the config, the systemd units and a daily
 backup. The design behind it is in
 [docs/design/deployment.md](design/deployment.md).
@@ -161,11 +161,11 @@ unit), or if a file's owner or mode isn't the one in the design's table.
 | `/etc/not-unreachable/config.env`                             | The config                                                                                           |
 | `/etc/not-unreachable/credentials/master.key`                 | The master key (root only)                                                                           |
 | `/var/lib/not-unreachable/`                                   | The database, uploads and backups                                                                    |
-| `/usr/lib/not-unreachable/mount-helper.mjs`                   | The SMB mount helper                                                                                 |
+| `/usr/lib/not-unreachable/mount-helper.mjs`                   | The mount helper for SMB and NFS shares                                                              |
 | `/usr/lib/not-unreachable/folder-helper.mjs`                  | The folder helper (with `folder-access.mjs`, `request-file.mjs` and a copy of its polkit rule)       |
 | `/usr/lib/not-unreachable/update-helper.mjs`                  | The update helper (with `release-verify.mjs`, `release-archive.mjs` and a copy of its polkit rule)   |
 | `/var/lib/not-unreachable-update/`                            | The status of the last update from Settings, and the update helper's work folder                     |
-| `/srv/not-unreachable/mounts/`                                | Where SMB shares are mounted                                                                         |
+| `/srv/not-unreachable/mounts/`                                | Where SMB and NFS shares are mounted; only root and the service can enter it                         |
 | `/etc/systemd/system/not-unreachable*`                        | The service, the backup timer, the mount units, the folder and update helpers' units                 |
 | `/etc/polkit-1/rules.d/50-not-unreachable.rules`              | Lets the service start mount units only                                                              |
 | `/etc/polkit-1/rules.d/51-not-unreachable-allow-folder.rules` | Lets the service start the folder helper; only while allowing folders from the admin interface is on |
@@ -357,6 +357,71 @@ The installer installs `cifs-utils`, polkit, the root mount helper and its
 `not-unreachable-mount@.service` unit. Nothing else is needed: the admin adds
 SMB shares in the web app, and the service mounts them under
 `/srv/not-unreachable/mounts/` with `nosuid,nodev,noexec` and SMB signing.
+
+## NFS shares
+
+The installer also installs the NFS client (`nfs-common` on Debian and Ubuntu,
+`nfs-utils` on Fedora and RHEL). The admin adds NFS shares in the web app, and
+they are mounted in the same place. NFS 4.2, 4.1 and 4.0 work; NFS 3 doesn't.
+The NFS server must be reachable on TCP port 2049. The client packages bring
+`rpcbind` along, which only NFS 3 uses, so the installer disables it unless it
+was already on the server.
+
+**An update from Settings doesn't install packages.** If you installed
+NotUnreachable before it had NFS shares and updated it from Settings, adding one
+says the NFS client isn't installed. Run the [install command](#install) once
+over SSH to add it.
+
+### Let NotUnreachable write to the export
+
+NFS has no user name or password. The NFS server decides by the address of this
+server and by user ID, so on the NFS server:
+
+1. Allow this server's address, with read and write access.
+2. Let [the service user's ID](#the-service-users-id) write to the exported
+   folder: user ID 2000 and group ID 2000, unless you chose another. The form in
+   the web app shows the IDs to use.
+
+On a Linux NFS server, with this server at 192.0.2.20:
+
+```sh
+sudo chown 2000:2000 /srv/export/media
+echo '/srv/export/media 192.0.2.20(rw,sync,no_subtree_check)' | sudo tee -a /etc/exports
+sudo exportfs -ra
+```
+
+`chown` changes the owner of the folder alone. Files already in it keep their
+owners, and the service can only do with them what their own permissions allow.
+On a NAS, look for the NFS permissions of the shared folder. A NAS that can map
+every client to one account ("map all users", or `all_squash`) works too, as long
+as that account can write.
+
+If you fill in **Folder in share**, every folder on the way to it must have the
+`x` permission for everyone on the NFS server.
+
+### Encryption
+
+Ordinary NFS traffic is neither encrypted nor signed, so use such a share only on
+a network you trust; the web app shows a warning. **Encrypt traffic (TLS)** in the
+form turns on NFS over TLS, if the NFS server supports it. It needs:
+
+- **`tlshd` on this server.** The installer installs `ktls-utils` and enables
+  `tlshd` where the distribution has the package. Debian 12 doesn't.
+- **A name that matches.** Enter the server by the name in its certificate.
+- **A trusted certificate.** If it comes from your own certificate authority, add
+  that authority to this server: on Debian and Ubuntu, copy it as a `.crt` file to
+  `/usr/local/share/ca-certificates/` and run `sudo update-ca-certificates`; on
+  Fedora and RHEL, copy it to `/etc/pki/ca-trust/source/anchors/` and run
+  `sudo update-ca-trust`.
+
+### When the NFS or SMB server goes away
+
+Requests to a share whose server stopped answering fail after a while instead of
+hanging, and an upload in progress to it fails. The Resources page then shows the
+share as unavailable, and NotUnreachable tries again on its own, at least every 10
+minutes; **Retry** tries at once. If the server got a new address under the same
+name, change one of the share's connection settings, such as the server, so it is
+mounted afresh.
 
 ## Allowing folders from the admin interface
 
@@ -561,5 +626,6 @@ curl -fsSL https://github.com/przemczan/not-unreachable/releases/latest/download
 ```
 
 It asks you to type `delete everything` first, then also removes the list of
-allowed folders and the service user. Node, `cifs-utils` and polkit stay; remove
-them with your package manager if nothing else uses them.
+allowed folders and the service user. Node, `cifs-utils`, the NFS client,
+`ktls-utils` (its service is `tlshd`) and polkit stay; remove them with your
+package manager if nothing else uses them.

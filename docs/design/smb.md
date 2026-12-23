@@ -83,6 +83,9 @@ stores the resource (password encrypted, see
 and mounts it. Changing any connection field remounts the share. Removing the
 resource unmounts it; this needs a recent sign-in.
 
+NFS shares use the same helper, unit, polkit rule and request files. What is
+different for them is in [nfs.md](nfs.md).
+
 ### What happens underneath
 
 ```
@@ -121,8 +124,8 @@ app (not-unreachable user)                           root
   folder helper of [deployment.md](deployment.md#allowing-folders-from-the-admin-interface)),
   and calls `mount.cifs` and `umount` through `execFile` with an argument
   array, with a fixed `PATH` and a 25-second timeout (short of the unit's
-  30 seconds, so its `finally` blocks still run). It is about 470 lines in
-  those two files, short enough for the security review to read in full.
+  30 seconds, so its `finally` blocks still run). It is about 630 lines in
+  those two files, NFS included, short enough for the security review to read in full.
   - *Why TypeScript and not shell:* the checks in step 3 need `open` with
     `O_NOFOLLOW` and `fstat` on the same descriptor, which a POSIX shell can't
     do. A shell helper would check the file and then read it by path, and a
@@ -134,7 +137,8 @@ app (not-unreachable user)                           root
   symlink onto any file on the host. So the result travels back as the exit
   code, the credentials file lives in the root-only `/run/not-unreachable-mount/`,
   and mount points live under the root-owned `/srv/not-unreachable/mounts/`
-  (`root:root 0755`). Deleting the request file in the service's directory is
+  (`root:not-unreachable 0750`: the service can enter it but not write to it,
+  and other local users can't enter it). Deleting the request file in the service's directory is
   safe: unlinking a symlink removes the link, not its target. The service could
   also swap `mount-requests/` itself for a symlink, so the helper opens that
   directory once with `O_NOFOLLOW` and opens and deletes the request through
@@ -145,7 +149,8 @@ app (not-unreachable user)                           root
   creates both through `/usr/lib/tmpfiles.d/not-unreachable.conf`, which also
   makes `/run/not-unreachable-mount/` again at every boot.
 - **Validation** in the helper (never trusting the app): the request is a
-  UTF-8 JSON object with exactly these fields. host is
+  UTF-8 JSON object with exactly these fields (an NFS request has a `kind` and
+  its own list, in [nfs.md](nfs.md#the-request-and-the-exit-codes)). host is
   `^[A-Za-z0-9.-]{1,253}$` or an IP literal. An IPv6 address can't carry a
   zone id; it goes to `mount.cifs` as `//[addr]/share` plus `ip=<addr>`. share
   is `^[^/\\:*?"<>|,=]{1,80}$`. subfolder is empty, or up to 1024 characters of
@@ -175,12 +180,15 @@ app (not-unreachable user)                           root
   | 13 | the server doesn't support the protocol version or encryption asked for | `not-supported` |
   | 14 | `mount.cifs` failed for another reason | `mount-failed` |
   | 15 | `umount` failed | `mount-failed` |
+  | 16, 17 | NFS only, see [nfs.md](nfs.md#the-request-and-the-exit-codes) | `access-denied`, `client-missing` |
 
   The app also logs codes 2–5 as a warning, since they mean it wrote something
   the helper wouldn't take. When `systemctl` can't run, or the unit fails with
   no helper status (polkit denied it, or the unit isn't installed), the reason
   is `helper-unavailable`. When `systemctl start` takes more than 30 seconds,
-  the app stops the unit and the reason is `unreachable`.
+  the app stops the unit and the reason is `unreachable`. A share that mounts but
+  that the service can't write to is unmounted again, with the reason
+  `share-not-writable`.
 - **`unmount <id>`** (the unit's `ExecStop`) also deletes any request or
   credentials file a run that never finished left for the id.
 - **The request file and the credentials file** are the only places the
@@ -195,7 +203,7 @@ app (not-unreachable user)                           root
   `ProtectSystem=`, `ProtectHome=`, `PrivateTmp=`, `PrivateDevices=`,
   `ReadOnlyPaths=` and the like. Its hardening is what works without one:
   `NoNewPrivileges=yes`, a capability bounding set cut down to what
-  `mount.cifs` needs (`CAP_SYS_ADMIN CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH`;
+  `mount.cifs` and `mount.nfs4` need (`CAP_SYS_ADMIN CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH`;
   the propagation test mounts with it and checks the unit has exactly this
   set), `RestrictAddressFamilies=AF_UNIX
   AF_INET AF_INET6 AF_NETLINK` (name resolution), `RestrictNamespaces=yes`,
@@ -205,7 +213,7 @@ app (not-unreachable user)                           root
 - **Polkit rule** (`/etc/polkit-1/rules.d/50-not-unreachable.rules`):
 
   ```js
-  // not-unreachable (smb.md, "Polkit rule"): the service user may start and stop its SMB mount
+  // not-unreachable (smb.md, "Polkit rule"): the service user may start and stop its share mount
   // units, one per lower-case UUID, and nothing else. Every other unit, verb and action falls through
   // to polkit's default, which denies the service user.
   polkit.addRule(function (action, subject) {
@@ -279,8 +287,8 @@ soft,echo_interval=30,iocharset=utf8
   onto the host.
 - `nounix`: no POSIX extensions, so the server cannot present symlinks or
   special files. The path-safety layer still rejects them if they appear.
-- `soft`: a lost server gives an I/O error, which the app shows as
-  "unavailable", instead of hanging requests.
+- `soft`: a request to a lost server ends in an I/O error instead of hanging.
+  The app then marks the share "unavailable" (below).
 
 ### After a reboot or a lost connection
 
@@ -295,6 +303,12 @@ that runs every minute picks the retries that are due. The backoff is kept in
 memory, so a restart starts it over. The admin sees the state on the
 Resources page and can retry by hand. The kernel reconnects after short network
 losses on its own.
+
+The same job asks every available share whether its server still answers
+(`checkReachable`). One that doesn't becomes `unavailable` with the reason
+`unreachable`, keeps its mount for the kernel to reconnect, and comes back
+through the retries above. The details are in
+[nfs.md](nfs.md#when-the-server-goes-away), and are the same for SMB.
 
 ### Mount propagation and the hardened service
 
@@ -314,8 +328,8 @@ Samba container, while the service runs:
    as the service user, it checks the mount is there, lists it, and writes,
    reads back and deletes a file in it.
 3. It checks the mount's options (`nosuid`, `nodev`, `noexec`, `forceuid`,
-   `forcegid`, the service user's `uid` and `gid`, `sign`) and the helper
-   unit's capability bounding set.
+   `forcegid`, the service user's `uid` and `gid`, `sign`), that another local
+   user can't list the share, and the helper unit's capability bounding set.
 4. As the service user, it stops the unit, then checks the mount is gone on
    the host and inside the service, the mount point is removed, and the
    service kept the same main process throughout.
@@ -324,7 +338,8 @@ The CI workflow Install (`.github/workflows/install.yml`) runs it after a
 full install on Ubuntu 24.04 (x64 and arm64, the job `install-ubuntu`) and on
 AlmaLinux 9 with SELinux enforcing (the job `install-selinux`, through
 `deploy/test/selinux-vm.sh`, in a VM, which also fails on any AVC denial
-during the install or the test). The plain slave propagation is what ships. If a distribution's
+during the install or the test). Both jobs run it again as `propagation.sh nfs`
+against an NFS server. The plain slave propagation is what ships. If a distribution's
 systemd did not propagate into the `ReadWritePaths=` bind, the fallback would
 be for the install script to make `/srv/not-unreachable/mounts` a shared mount
 point of its own (a bind mount onto itself, marked shared, in a small `.mount`
@@ -367,7 +382,7 @@ if the propagation test shows a supported distribution needs it.
   module, the request file and exit-code protocol, the admin screens, and the
   helper itself (it lives in `deploy/` but is part of the feature).
 - **Install** (Task 1e20d309-2836-46ce-be58-757b7307d1f2): `install.sh`
-  installs `cifs-utils` and polkit, the helper
+  installs `cifs-utils`, the NFS client and polkit, the helper
   (`/usr/lib/not-unreachable/mount-helper.mjs`), the template unit, the polkit
   rule and the tmpfiles entry for the mount root and credentials folder; the
   CI workflow Install runs the propagation test.

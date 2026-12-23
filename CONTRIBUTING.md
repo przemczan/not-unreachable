@@ -32,7 +32,7 @@ feat(api)!: remove the v0 routes
 ```
 
 The scope is optional: name the part it changes, such as `server`, `web`,
-`install`, `shares` or `smb`.
+`install`, `shares`, `smb` or `nfs`.
 
 ## Releases
 

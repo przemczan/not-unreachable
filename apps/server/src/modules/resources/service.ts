@@ -70,20 +70,22 @@ export interface ResourcesService {
   add(input: NewResource, actor: AuditActor, origin?: AuditOrigin): Promise<Resource>;
   /**
    * Changes the name and the kind's fields; new kind settings are checked and the root fixed again
-   * (an SMB share is mounted again), which makes the resource available. Records `resource.changed` only when something changed.
+   * (a share is mounted again), which makes the resource available. Records `resource.changed` only when something changed.
    * Throws {@link ResourceNotFoundError}, {@link ResourceKindMismatchError}, {@link FolderRefusedError},
    * {@link ShareRefusedError}, {@link ResourceNameTakenError}, and the smb kind's `SharePasswordRequiredError`.
    */
   change(id: string, change: ResourceChange, actor: AuditActor, origin?: AuditOrigin): Promise<Resource>;
   /**
-   * Forgets the resource (its kind deactivates it: an SMB share is unmounted); nothing on disk is
+   * Forgets the resource (its kind deactivates it: a share is unmounted); nothing on disk is
    * deleted. Throws {@link ResourceInUseError}; records `resource.removed`.
    */
   remove(id: string, actor: AuditActor, origin?: AuditOrigin): Promise<void>;
   /** Checks the resource again, as startup does, and stores what it found. */
   retry(id: string): Promise<Resource>;
-  /** Retries every unavailable resource whose kind says its automatic retry is due (an SMB share's backoff). */
+  /** Retries every unavailable resource whose kind says its automatic retry is due (a share's backoff). */
   retryDue(): Promise<void>;
+  /** Checks again every available resource that stopped answering, so a lost server's share turns unavailable. */
+  checkReachable(): Promise<void>;
   /** What adding these settings would answer; changes nothing. */
   check(request: ResourceCheckRequest): Promise<ResourceCheck>;
   /**
@@ -128,6 +130,8 @@ export interface ResourcesService {
 export interface ResourcesServiceDependencies {
   readonly repository: ResourcesRepository;
   readonly kinds: ResourceKindRegistry;
+  /** The user the service runs as. */
+  readonly serviceUser: ResourceList["serviceUser"];
   readonly audit: AuditService;
   readonly clock: Clock;
   readonly logger: Logger;
@@ -154,7 +158,7 @@ function refused(refusal: KindRefusal): FolderRefusedError | ShareRefusedError {
 type ResourceLock = <T>(id: string, work: () => Promise<T>) => Promise<T>;
 
 /**
- * Change, Remove, Retry and the automatic retries of one resource never overlap: for an SMB share
+ * Change, Remove, Retry and the automatic retries of one resource never overlap: for a share
  * each stops and starts the same unit, and the helper mounts whichever request file it finds.
  */
 function createResourceLock(): ResourceLock {
@@ -188,7 +192,14 @@ async function ensureFolder(root: RealPath, subpath: string): Promise<ContainedP
   return folder;
 }
 
-export function createResourcesServiceWith({ repository, kinds, audit, clock, logger }: ResourcesServiceDependencies): ResourcesService {
+export function createResourcesServiceWith({
+  repository,
+  kinds,
+  serviceUser,
+  audit,
+  clock,
+  logger,
+}: ResourcesServiceDependencies): ResourcesService {
   const now = (): string => clock.now().toISOString();
   const exclusive = createResourceLock();
 
@@ -234,6 +245,19 @@ export function createResourcesServiceWith({ repository, kinds, audit, clock, lo
     else logger.warn(fields, `Resource "${row.name}" is unavailable (${String(row.unavailableReason)})`);
   };
 
+  /** Activates the resource again if it still is in `state`, unless something else is changing it first. */
+  const activateWhile = async (state: ResourceRow["state"], id: string): Promise<void> =>
+    exclusive(id, async () => {
+      // Read under the lock: a change or a removal may have run while this one waited.
+      const row = repository.findResource(id);
+      if (row?.state !== state) return;
+      try {
+        logActivation(await activate(row));
+      } catch (error) {
+        logger.error({ err: error, resourceId: row.id, resourceName: row.name }, "Resource check failed");
+      }
+    });
+
   /** The user's recorded home as a contained path, checked to be a folder. */
   const containedHome = async (username: string): Promise<ContainedPath> => {
     const home = repository.findHome(username);
@@ -253,6 +277,7 @@ export function createResourcesServiceWith({ repository, kinds, audit, clock, lo
       return {
         resources: repository.listResources().map(toResource),
         homeRoot: homeRoot === undefined ? null : { resourceId: homeRoot.id, subpath: homeRoot.homeRootSubpath ?? "" },
+        serviceUser,
       };
     },
 
@@ -291,7 +316,7 @@ export function createResourcesServiceWith({ repository, kinds, audit, clock, lo
           });
         });
       } catch (error) {
-        // Not saved, so nothing may stay active for it (an SMB share stays mounted otherwise).
+        // Not saved, so nothing may stay active for it (a share stays mounted otherwise).
         await definition.deactivate(id);
         throw error;
       }
@@ -359,18 +384,14 @@ export function createResourcesServiceWith({ repository, kinds, audit, clock, lo
 
     async retryDue() {
       for (const definition of Object.values(kinds)) {
-        for (const id of definition.dueForRetry()) {
-          await exclusive(id, async () => {
-            // Read under the lock: a change or a removal may have run while this one waited.
-            const row = repository.findResource(id);
-            if (row?.state !== "unavailable") return;
-            try {
-              logActivation(await activate(row));
-            } catch (error) {
-              logger.error({ err: error, resourceId: row.id, resourceName: row.name }, "Resource retry failed");
-            }
-          });
-        }
+        for (const id of definition.dueForRetry()) await activateWhile("unavailable", id);
+      }
+    },
+
+    async checkReachable() {
+      for (const row of repository.listResources()) {
+        // Without the lock, so a lost server's slow answer never holds up the admin's change or removal.
+        if (row.state === "available" && !(await definitionOf(kinds, row.kind).isReachable(row))) await activateWhile("available", row.id);
       }
     },
 
@@ -464,13 +485,16 @@ export function createResourcesServiceWith({ repository, kinds, audit, clock, lo
 
     async checkAtStartup() {
       const rows = repository.listResources();
-      for (const row of rows) {
-        try {
-          logActivation(await activate(row));
-        } catch (error) {
-          logger.error({ err: error, resourceId: row.id, resourceName: row.name }, "Resource check failed");
-        }
-      }
+      // Together: one lost server after another could take longer than the unit's TimeoutStartSec.
+      await Promise.all(
+        rows.map(async (row) => {
+          try {
+            logActivation(await activate(row));
+          } catch (error) {
+            logger.error({ err: error, resourceId: row.id, resourceName: row.name }, "Resource check failed");
+          }
+        }),
+      );
       for (const definition of Object.values(kinds)) {
         await definition.onStartup(rows.filter((row) => row.kind === definition.kind));
       }

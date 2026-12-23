@@ -177,7 +177,8 @@ jobs:
           sudo install -o root -g root -m 0644 deploy/polkit/50-not-unreachable.rules /etc/polkit-1/rules.d/
           sudo systemctl daemon-reload
           sudo systemctl restart polkit
-          sudo install -d -o root -g root -m 0755 /srv/not-unreachable /srv/not-unreachable/mounts
+          sudo install -d -o root -g root -m 0755 /srv/not-unreachable
+          sudo install -d -o root -g not-unreachable -m 0750 /srv/not-unreachable/mounts
           # As the service's RuntimeDirectory makes it; the app makes mount-requests/ inside it.
           sudo install -d -o not-unreachable -g not-unreachable -m 0700 /run/not-unreachable
           sudo install -d -o root -g root -m 0700 /run/not-unreachable-mount
@@ -215,3 +216,101 @@ jobs:
       - name: Show the mount units' logs
         if: failure()
         run: sudo journalctl --no-pager -u 'not-unreachable-mount@*' -u polkit
+
+  # The NFS integration test (nfs.md, "Testing"): the real app mounts exports of the runner's own
+  # kernel NFS server (deploy/test/nfs-server.sh), through systemd, polkit and the root mount helper,
+  # as installed.
+  nfs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      NFS_TEST_HOST: nfs.test
+      NFS_TEST_REFUSED_HOST: 192.0.2.11
+      # The test runs from a copy the service user owns, outside the runner's home (which it can't read).
+      NFS_TEST_DIR: /var/tmp/not-unreachable-nfs-test
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Enable pnpm through Corepack
+        run: corepack enable
+      - name: Locate the pnpm store
+        id: pnpm-store
+        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: pnpm-store-${{ runner.os }}-
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: Install the NFS client and polkit
+        run: |
+          sudo apt-get update
+          # polkitd is the daemon with JavaScript rules support (/etc/polkit-1/rules.d).
+          sudo apt-get install -y --no-install-recommends nfs-common polkitd
+      - name: Install the mount helper, its unit and the polkit rule as deployment.md lays them out
+        run: |
+          sudo useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin not-unreachable
+          # The unit runs /usr/bin/node; setup-node installs Node 24 under the tool cache, and the
+          # runner's own /usr/bin/node (if any) is another version. Copy ours there.
+          sudo install -m 0755 "$(command -v node)" /usr/bin/node
+          /usr/bin/node --version
+          # mount-helper.mjs imports request-file.mjs, which it shares with the folder helper.
+          sudo install -d -o root -g root -m 0755 /usr/lib/not-unreachable
+          sudo install -o root -g root -m 0644 deploy/mount-helper/dist/mount-helper.mjs deploy/mount-helper/dist/request-file.mjs /usr/lib/not-unreachable/
+          sudo install -o root -g root -m 0644 'deploy/systemd/not-unreachable-mount@.service' /etc/systemd/system/
+          sudo install -o root -g root -m 0644 deploy/polkit/50-not-unreachable.rules /etc/polkit-1/rules.d/
+          sudo systemctl daemon-reload
+          sudo systemctl restart polkit
+          sudo install -d -o root -g root -m 0755 /srv/not-unreachable
+          sudo install -d -o root -g not-unreachable -m 0750 /srv/not-unreachable/mounts
+          # As the service's RuntimeDirectory makes it; the app makes mount-requests/ inside it.
+          sudo install -d -o not-unreachable -g not-unreachable -m 0700 /run/not-unreachable
+          sudo install -d -o root -g root -m 0700 /run/not-unreachable-mount
+      - name: Start the NFS server
+        run: |
+          sudo deploy/test/nfs-server.sh start "$(id -u not-unreachable)" "$(id -g not-unreachable)"
+          sudo deploy/test/nfs-server.sh tls "$(id -u not-unreachable)" "$(id -g not-unreachable)"
+      - name: Let the service user cut the NFS server off and back on, and nothing else
+        run: |
+          sudo install -o root -g root -m 0755 deploy/test/nfs-server.sh /usr/local/sbin/nfs-test-server
+          echo 'not-unreachable ALL=(root) NOPASSWD: /usr/local/sbin/nfs-test-server block, /usr/local/sbin/nfs-test-server unblock' |
+            sudo install -o root -g root -m 0440 /dev/stdin /etc/sudoers.d/nfs-test
+          sudo visudo --check --file=/etc/sudoers.d/nfs-test
+      - name: Copy the built workspace for the service user
+        run: |
+          sudo cp -a "$GITHUB_WORKSPACE" "$NFS_TEST_DIR"
+          sudo chown -R not-unreachable:not-unreachable "$NFS_TEST_DIR"
+      - name: Run the NFS integration test as the service user
+        # This is `pnpm test:nfs`, run without pnpm, as the job `smb` does.
+        working-directory: ${{ env.NFS_TEST_DIR }}
+        run: >-
+          sudo -u not-unreachable
+          env "PATH=/usr/bin:/bin:/usr/sbin:/sbin"
+          "NFS_TEST_HOST=$NFS_TEST_HOST" "NFS_TEST_REFUSED_HOST=$NFS_TEST_REFUSED_HOST"
+          node node_modules/vitest/vitest.mjs run --config apps/server/vitest.nfs.config.ts
+      - name: Check that no request file or mount point is left
+        if: always()
+        run: |
+          left="$(sudo find /run/not-unreachable /run/not-unreachable-mount -type f \( -name '*.json' -o -name '*.cred' \) -print)"
+          if [ -n "$left" ]; then
+            echo "::error::Mount request or credentials files were left behind:"
+            echo "$left"
+            exit 1
+          fi
+          if [ -n "$(sudo find /srv/not-unreachable/mounts -mindepth 1 -print -quit)" ]; then
+            echo "::error::Mount points were left behind:"
+            sudo ls -la /srv/not-unreachable/mounts
+            findmnt -t nfs4 || true
+            exit 1
+          fi
+      - name: Show the mount units', the NFS server's and the kernel's logs
+        if: failure()
+        run: |
+          sudo journalctl --no-pager -u 'not-unreachable-mount@*' -u polkit -u nfs-server -u nfs-mountd -u tlshd
+          sudo dmesg | grep -iE 'nfs|rpc|tls' || true

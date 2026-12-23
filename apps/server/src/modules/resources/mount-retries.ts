@@ -42,14 +42,18 @@ export function createMountRetries(clock: Clock): MountRetries {
   };
 }
 
-/** Checks every minute for shares whose retry is due (the backoff itself is in {@link MountRetries}). */
-export function scheduleResourceRetries(jobs: JobScheduler, resources: Pick<ResourcesService, "retryDue">): void {
+/**
+ * Every minute, tries the shares whose retry is due (the backoff itself is in {@link MountRetries}),
+ * then looks for available ones whose server stopped answering.
+ */
+export function scheduleResourceRetries(jobs: JobScheduler, resources: Pick<ResourcesService, "retryDue" | "checkReachable">): void {
   jobs.register({
     name: RESOURCE_MOUNT_RETRIES_JOB,
     intervalMs: MINUTE_MS,
     firstRunAfterMs: MINUTE_MS,
     run: async () => {
       await resources.retryDue();
+      await resources.checkReachable();
     },
   });
 }

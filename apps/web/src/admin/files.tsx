@@ -97,9 +97,9 @@ export function AdminFilesPage() {
         rootLabel={current.name}
         title="Files"
         description={
-          current.kind === "smb"
-            ? `The files in ${current.name}, on the share ${shareAddressOf(current)}.`
-            : `The files in ${current.name}, on the server at ${current.localPath}.`
+          current.kind === "local"
+            ? `The files in ${current.name}, on the server at ${current.localPath}.`
+            : `The files in ${current.name}, on the share ${shareAddressOf(current)}.`
         }
         uploads={uploadStoreFor(account.id)}
         aside={

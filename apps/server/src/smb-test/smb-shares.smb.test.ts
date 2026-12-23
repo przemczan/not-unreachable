@@ -6,56 +6,28 @@
  * `not-unreachable`, so polkit's rule and the helper's owner check are exercised for real. When
  * anything it needs is missing it fails, never skips: a skipped run would look like a passing one.
  */
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { randomBytes, randomUUID } from "node:crypto";
-import { userInfo } from "node:os";
 import { join } from "node:path";
 import { entriesPageSchema, resourceCheckSchema, routes, smbResourceSchema, type SmbProtocol } from "@not-unreachable/contracts";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { buildTestApp, callFilesRoute, makeTempDir, tusClient, type TestApp } from "../test-support/index.ts";
-
-const SERVICE_USER = "not-unreachable";
-const MOUNT_ROOT = "/srv/not-unreachable/mounts";
-const MOUNT_REQUESTS_DIR = "/run/not-unreachable/mount-requests";
-
-function requiredEnv(name: string): string {
-  const value = process.env[name];
-  if (value === undefined || value === "") {
-    throw new Error(
-      `${name} is not set: the SMB integration test needs SMB_TEST_HOST, SMB_TEST_SHARE, SMB_TEST_USERNAME and SMB_TEST_PASSWORD`,
-    );
-  }
-  return value;
-}
+import {
+  buildTestApp,
+  callFilesRoute,
+  leftoverMountRequests,
+  makeTempDir,
+  MOUNT_ROOT,
+  mountHostProblems,
+  mountInfoAt,
+  requiredEnv,
+  tusClient,
+  type TestApp,
+} from "../test-support/index.ts";
 
 /** Fails, with what is missing, unless the host is set up as the CI job sets it up. */
 function checkPrerequisites(): void {
-  const problems: string[] = [];
-  if (userInfo().username !== SERVICE_USER) problems.push(`it must run as the user ${SERVICE_USER}, not ${userInfo().username}`);
-  if (!existsSync(MOUNT_ROOT)) problems.push(`${MOUNT_ROOT} is missing`);
-  if (!existsSync("/run/not-unreachable")) problems.push("/run/not-unreachable is missing");
-  if (!existsSync("/usr/lib/not-unreachable/mount-helper.mjs")) problems.push("the mount helper is not installed");
-  if (!existsSync("/etc/systemd/system/not-unreachable-mount@.service")) problems.push("the mount unit is not installed");
+  const problems = mountHostProblems();
   if (problems.length > 0) throw new Error(`The SMB integration test can't run here: ${problems.join("; ")}`);
-}
-
-/** The `/proc/self/mountinfo` line of the mount at `mountPoint`, if there is one. */
-function mountInfoAt(mountPoint: string): { readonly fsType: string; readonly options: string[] } | undefined {
-  for (const line of readFileSync("/proc/self/mountinfo", "utf8").split("\n")) {
-    const [before, after] = line.split(" - ");
-    if (before === undefined || after === undefined) continue;
-    const fields = before.split(" ");
-    if (fields[4] !== mountPoint) continue;
-    const [fsType = "", , superOptions = ""] = after.split(" ");
-    return { fsType, options: [...(fields[5] ?? "").split(","), ...superOptions.split(",")] };
-  }
-  return undefined;
-}
-
-/** The mount request files the app left (the helper deletes them; the app deletes unread ones). */
-function leftoverMountRequests(): string[] {
-  if (!existsSync(MOUNT_REQUESTS_DIR)) return [];
-  return readdirSync(MOUNT_REQUESTS_DIR).filter((name) => name.endsWith(".json"));
 }
 
 describe("an SMB share, end to end", () => {

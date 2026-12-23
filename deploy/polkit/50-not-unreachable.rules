@@ -1,4 +1,4 @@
-// not-unreachable (smb.md, "Polkit rule"): the service user may start and stop its SMB mount
+// not-unreachable (smb.md, "Polkit rule"): the service user may start and stop its share mount
 // units, one per lower-case UUID, and nothing else. Every other unit, verb and action falls through
 // to polkit's default, which denies the service user.
 polkit.addRule(function (action, subject) {

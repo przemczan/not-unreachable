@@ -35,6 +35,7 @@ const origin = { ip: "127.0.0.1", userAgent: "test" };
 const local = (name: string, localPath: string): NewResource => ({ kind: "local", name, localPath });
 const localCheck = (localPath: string) => ({ kind: "local", localPath }) as const;
 const notWritable = async (): Promise<FixedRoot> => ({ ok: false, reason: "not-writable" });
+const serviceUser = { uid: process.getuid?.(), gid: process.getgid?.() };
 
 /** The reason and command of the FolderRefusedError `work` fails with. */
 async function refusal(work: Promise<unknown>): Promise<{ reason: string; command: string | null }> {
@@ -110,7 +111,7 @@ describe("the resources service", () => {
       });
       expect(database.sqlite.prepare("SELECT root_realpath FROM resources").all()).toEqual([{ root_realpath: target }]);
       expect(service.get(resource.id)).toEqual(resource);
-      expect(service.list()).toEqual({ resources: [resource], homeRoot: null });
+      expect(service.list()).toEqual({ resources: [resource], homeRoot: null, serviceUser });
       expect(audited()).toEqual([
         expect.objectContaining({
           action: "resource.added",

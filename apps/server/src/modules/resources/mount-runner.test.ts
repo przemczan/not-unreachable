@@ -57,6 +57,8 @@ describe("the systemctl mount runner", () => {
     ["12", "no-share"],
     ["13", "not-supported"],
     ["14", "mount-failed"],
+    ["16", "access-denied"],
+    ["17", "client-missing"],
     ["1", "mount-failed"],
     ["4", "mount-failed"],
   ] as const)("maps the helper's exit code %s to %s", async (status, reason) => {

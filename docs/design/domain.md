@@ -30,9 +30,10 @@ this glossary first.
 
 | Term | Meaning |
 |---|---|
-| **Resource** | A place the admin maps for the app to use: a **local folder** (an absolute path on the server) or an **SMB share** (`//host/share`, with credentials). Each has a name shown in the UI, and a state: `available` or `unavailable` (with the reason). Nothing outside a resource is ever reachable. |
+| **Resource** | A place the admin maps for the app to use: a **local folder** (an absolute path on the server), an **SMB share** (`//host/share`, with credentials) or an **NFS share** (`host:/exported/path`). Each has a name shown in the UI, and a state: `available` or `unavailable` (with the reason). Nothing outside a resource is ever reachable. |
 | **Local folder** | A resource backed by a directory on the server's disks. |
 | **SMB share** | A resource backed by a Windows/Samba share, mounted by the system (see [smb.md](smb.md)). |
+| **NFS share** | A resource backed by a folder an NFS server exports (its **exported path**), mounted by the system. It has no password: the server decides by this server's address and the service's user ID (see [nfs.md](nfs.md)). |
 | **Home root** | The one resource (or one folder inside a resource) the admin picks to hold the homes. Until it is set, users cannot be invited. |
 | **Home** | A user's own folder, `<home root>/<username>`, created with the account. For that user, it is the whole visible file system. |
 | **Folder / file** | Entries inside a resource. "Path" in the UI and the API is always relative to a resource (or to the home, for a user) and uses `/`. |
@@ -70,7 +71,7 @@ this glossary first.
 | Users: list, quota, disable, unlink a sign-in, send re-link link, remove (keep or delete files), browse a user's files | – |
 | Dashboard: counts, Recent uploads (users who uploaded in the last 7 days), recent activity | – |
 | Invitations: create, list, copy link, resend, revoke | – |
-| Resources: add/edit/remove local folder or SMB share, test, choose home root | – |
+| Resources: add/edit/remove local folder, SMB share or NFS share, test, choose home root | – |
 | Settings: Email (SMTP), SSO providers, security policy, limits, retention | – |
 | Audit log: filter and read | – |
 
@@ -137,7 +138,7 @@ modules/<name>/
 | 3 | `sessions` | `sessions`, cookie handling, timeouts, the guard hook that enforces each contract's requirements, revoking sessions | platform, audit, accounts |
 | 3 | `second-factors` | `totp_credentials`, `recovery_codes`, `second_factor_failures`, `passkey_credentials`, `webauthn_challenges`; TOTP enrolment and confirmation, passkey registration and verification (`PasskeysService`, the relying party from `PUBLIC_ORIGIN`), recovery codes, the try limits, the sweep job; `hasSecondFactor(userId)` and `listFactors(userId)`, which count both kinds; a `notify()` seam for security notices, which are emailed to the account holder once SMTP is set. The sign-in step itself lives in `sign-in` | platform, audit, accounts |
 | 3 | `sso` | `sso_providers`, `linked_sign_ins`, `sso_flows` and the job that purges expired flows; the OIDC/GitHub flows (openid-client), and a registry of flow **purposes** (`link`, `sign-in`, `accept-invitation` and `relink`) the callback hands the checked identity to | platform, audit, accounts, settings |
-| 3 | `resources` | `resources`, `homes`; the resource-kind registry (local folders; SMB mount control, which talks to the mount helper, comes with the SMB Task); home root and homes (`homeFor`, `createHome`), `rootFor`; the startup re-check; the `allow-folder` drop-in; allowing a folder from the admin interface through the folder helper (only while `ALLOW_FOLDERS_FROM_UI` is on) | platform, audit, settings, storage |
+| 3 | `resources` | `resources`, `homes`; the resource-kind registry (local folders, SMB shares and NFS shares; `share-mount.ts` holds the mount control both share kinds use, which talks to the mount helper); home root and homes (`homeFor`, `createHome`), `rootFor`; the startup re-check, and the every-minute job that retries unavailable shares and checks that available ones still answer; the `allow-folder` drop-in; allowing a folder from the admin interface through the folder helper (only while `ALLOW_FOLDERS_FROM_UI` is on) | platform, audit, settings, storage |
 | 4 | `invitations` | `invitations`, `reserved_usernames`; invitations and re-link links; the public accept and re-link use cases (SSO purposes `accept-invitation` and `relink`); the Users screen's use cases (disable, quota, unlink, remove), which span accounts, sessions, sso and resources | platform, audit, mail, accounts, settings, sessions, sso, resources |
 | 4 | `sign-in` | the sign-in flow across password, passkey, SSO and second factor (the second-factor step, `second-factor-step.ts`, uses `sessions` and `second-factors`); enumeration-safe answers; `sign_in_failures`, `sign_in_locks` and their daily sweep job | accounts, sessions, second-factors, sso, audit |
 | 4 | `updates` | `update_checks`, `update_requests`; the check for new releases (GitHub, cached, every 6 hours, only while `UPDATE_CHECK` is on), the download into the spool, installing from Settings through the update helper (only while `UPDATE_FROM_UI` is on), recording `update.finished` once and its mail ([deployment.md](deployment.md#updating-from-settings)) | platform, audit, mail, resources (its `systemctl` runner) |
@@ -152,11 +153,12 @@ and a relative path, and it returns a `ContainedPath` or throws.
 **Resource kinds.** `resources` reaches each kind through a registry of
 `ResourceKind` definitions: `validateConfig` (on add, change and "Check
 folder"), `activate` (answers the root's real path, or Unavailable with the
-reason, at startup and on Retry), `deactivate` (on remove), `test` and
-`onStartup`. The service never branches on the kind. Only `local` is
-registered so far. The contracts give each kind one branch of a discriminated
-union on `kind`, so the SMB Task adds its kind, its contract branch and its
-columns without changing `storage` or the files routes, which only ever ask
+reason, at startup and on Retry), `deactivate` (on remove), `test`,
+`isReachable` (whether an available resource still answers) and `onStartup`.
+The service never branches on the kind. The kinds are `local`, `smb` and `nfs`.
+The contracts give each kind one branch of a discriminated union on `kind`, so a
+new kind adds its definition, its contract branch and its columns without
+changing `storage` or the files routes, which only ever ask
 `rootFor(resourceId)` or `homeFor(username)` for a root.
 
 ## Path safety
@@ -229,7 +231,7 @@ marked # hold SHA-256 hashes, never the token itself.
 | `invitations` | id, kind (`invite`/`relink`), target_user_id (re-link only), token_hash #, token 🔒 (HKDF purpose `nu/invitation`, so the admin can copy the link again), email, send_by_email, verify_email (both false for re-link links), created_by, expires_at, accepted_user_id, accepted_at, revoked_at, created_at |
 | `reserved_usernames` | username (key), created_at. A name kept after a user is removed with "Keep files"; it holds only while that home folder still exists, and is dropped when checked and the folder is gone |
 | `mail_settings` | id (one row), host, port, tls_mode (`starttls`/`tls`/`none`), username, password 🔒 (HKDF purpose `nu/smtp`), from_address, updated_at |
-| `resources` | id, name (unique), kind (`local`/`smb`), local_path (`local` only, as the admin typed it), root_realpath (fixed on save, re-checked at startup; for `smb` the mount point), is_home_root (partial unique index: at most one), home_root_subpath, state (`available`/`unavailable`), unavailable_reason, created_at. `smb` only: smb_host, smb_share, smb_subfolder ("" for the share's top folder), smb_username, smb_password 🔒 (HKDF purpose `nu/smb`, AAD `resources:smb_password:<id>`), smb_domain, smb_protocol (`3.1.1`/`3.0`/`2.1`), smb_encrypt (as used: never true on `2.1`) |
+| `resources` | id, name (unique), kind (`local`/`smb`/`nfs`), local_path (`local` only, as the admin typed it), root_realpath (fixed on save, re-checked at startup; for `smb` and `nfs` the mount point), is_home_root (partial unique index: at most one), home_root_subpath, state (`available`/`unavailable`), unavailable_reason, created_at. `smb` only: smb_host, smb_share, smb_subfolder ("" for the share's top folder), smb_username, smb_password 🔒 (HKDF purpose `nu/smb`, AAD `resources:smb_password:<id>`), smb_domain, smb_protocol (`3.1.1`/`3.0`/`2.1`), smb_encrypt (as used: never true on `2.1`). `nfs` only: nfs_host, nfs_export_path, nfs_subfolder ("" for the export's top folder), nfs_protocol (`4.2`/`4.1`/`4.0`), nfs_encrypt (NFS over TLS) |
 | `homes` | username (key), resource_id (restrict on delete), path (relative to the resource), created_at. Each home's place is recorded when it is created, so changing the home root never moves an existing home, and a resource that holds homes can't be removed |
 | `uploads` | id (the tus upload id), account_id (cascade on delete), target_resource_id (null for a home), target_path (the folder), file_name, size (declared), offset, staged_path, on_conflict (`fail`/`replace`/`keep-both`), created_at, last_chunk_at, expires_at (24 hours after the last chunk), temp_name (the `.nu-upload-*` file while it is being moved into place, else null), completed_at; indexes on account_id and expires_at |
 | `share_links` | id, token_hash #, token 🔒 (so the admin can copy it again), resource_id (cascade on delete), path (relative to the resource), kind (`file`/`folder`), password_hash (nullable), expires_at (null only for "No expiry", chosen on purpose), locked_until (set for an hour after too many wrong passwords, else null), created_by (set null on delete), created_at, revoked_at, download_count, last_used_at; indexes on (created_at, id) and resource_id |

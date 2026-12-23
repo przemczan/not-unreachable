@@ -3,6 +3,8 @@ import { fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { adminSession, baseHandlers, json, problem, renderApp, requestsTo, stubApi, type MockHandler } from "../testing/index.ts";
 
+const serviceUser = { uid: 995, gid: 993 };
+
 interface FakeUpload {
   readonly options: { metadata: { folder?: string; name?: string; onConflict?: string; resourceId?: string } };
 }
@@ -73,7 +75,7 @@ function handlers(extra: Record<string, MockHandler> = {}): Record<string, MockH
   return {
     ...baseHandlers({ session: adminSession }),
     [`GET /api/v1/admin/users/${bob.id}`]: () => json(200, bob),
-    "GET /api/v1/admin/resources": () => json(200, { resources: [homes], homeRoot: null }),
+    "GET /api/v1/admin/resources": () => json(200, { resources: [homes], homeRoot: null, serviceUser }),
     [entriesRoute]: ({ url }) => {
       const path = url.searchParams.get("path") ?? "";
       return json(200, path === "users/bob/Docs" ? page(path, [plan]) : page(path, [docs]));
@@ -152,7 +154,9 @@ describe("Admin → Users → a user's files", () => {
 
   it("says when the home's resource is unavailable", async () => {
     const unavailable: Resource = { ...homes, state: "unavailable", unavailableReason: "missing" };
-    const fetchMock = stubApi(handlers({ "GET /api/v1/admin/resources": () => json(200, { resources: [unavailable], homeRoot: null }) }));
+    const fetchMock = stubApi(
+      handlers({ "GET /api/v1/admin/resources": () => json(200, { resources: [unavailable], homeRoot: null, serviceUser }) }),
+    );
     renderApp(filesPage);
 
     expect(await screen.findByText("Homes is unavailable")).toBeDefined();
@@ -161,7 +165,7 @@ describe("Admin → Users → a user's files", () => {
   });
 
   it("says when the home's resource is gone", async () => {
-    stubApi(handlers({ "GET /api/v1/admin/resources": () => json(200, { resources: [], homeRoot: null }) }));
+    stubApi(handlers({ "GET /api/v1/admin/resources": () => json(200, { resources: [], homeRoot: null, serviceUser }) }));
     renderApp(filesPage);
 
     expect(await screen.findByText("The resource of this home doesn't exist")).toBeDefined();

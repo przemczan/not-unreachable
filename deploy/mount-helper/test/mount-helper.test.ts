@@ -470,6 +470,180 @@ describe("unmount", () => {
   });
 });
 
+describe("mount.nfs4", () => {
+  const VALID_NFS = { kind: "nfs", host: "nas.local", exportPath: "/volume1/media", subfolder: "", vers: "4.2", tls: false };
+  const FIXED = ["sec=sys", "soft", "timeo=100", "retrans=2", "retry=0", "nosuid", "nodev", "noexec"];
+
+  const mountNfsWith = async (fields: Record<string, unknown>): Promise<number> => {
+    await writeRequest({ ...VALID_NFS, ...fields });
+    return runHelper(["mount", ID], dependencies);
+  };
+
+  it("gets an argument array with exactly the helper's options, and no credentials file", async () => {
+    expect(await mountNfsWith({})).toBe(EXIT_CODES.ok);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.file).toBe("mount.nfs4");
+    expect(calls[0]?.args).toEqual(["nas.local:/volume1/media", mountPoint(), "-o", expect.any(String)]);
+    expect(options()).toEqual(["vers=4.2", ...FIXED]);
+    expect(await exists(credentialsDir())).toBe(false);
+    expect(await readdir(requestDir())).toEqual([]);
+  });
+
+  it.each(["4.2", "4.1", "4.0"])("asks for version %s, with TLS when it is on", async (vers) => {
+    expect(await mountNfsWith({ vers, tls: true })).toBe(EXIT_CODES.ok);
+    expect(options()).toEqual([`vers=${vers}`, ...FIXED, "xprtsec=tls"]);
+  });
+
+  it.each([
+    [{ subfolder: "Photos/2024 Summer" }, "nas.local:/volume1/media/Photos/2024 Summer"],
+    [{ exportPath: "/" }, "nas.local:/"],
+    [{ exportPath: "/", subfolder: "media" }, "nas.local:/media"],
+    [{ host: "192.168.1.10" }, "192.168.1.10:/volume1/media"],
+    [{ host: "fd00::10" }, "[fd00::10]:/volume1/media"],
+  ])("mounts %j from %s", async (fields, target) => {
+    expect(await mountNfsWith(fields)).toBe(EXIT_CODES.ok);
+    expect(calls[0]?.args[0]).toBe(target);
+  });
+
+  it.each([
+    ["host", "nas.local,suid"],
+    ["host", "nas.local:/etc"],
+    ["host", "-o"],
+    ["host", "nas local"],
+    ["host", "[::1]"],
+    ["host", "fe80::1%eth0"],
+    ["host", ""],
+    ["exportPath", ""],
+    ["exportPath", "volume1"],
+    ["exportPath", "//volume1"],
+    ["exportPath", "/volume1/"],
+    ["exportPath", "/volume1//media"],
+    ["exportPath", "/volume1/../etc"],
+    ["exportPath", "/."],
+    ["exportPath", "/media,suid"],
+    ["exportPath", "/media=x"],
+    ["exportPath", "/a:/b"],
+    ["exportPath", "/a\\b"],
+    ["exportPath", "/line\nbreak"],
+    ["exportPath", `/${"a/".repeat(512)}a`],
+    ["exportPath", 42],
+    ["subfolder", "../etc"],
+    ["subfolder", "/a"],
+    ["subfolder", "a,dev"],
+    ["vers", "3"],
+    ["vers", "4"],
+    ["vers", "4.2,suid"],
+    ["vers", 4.2],
+    ["vers", "3.1.1"],
+    ["tls", "true"],
+    ["tls", 1],
+    ["kind", "NFS"],
+    ["kind", "smb"],
+  ])("refuses %s %j", async (key, value) => {
+    expect(await mountNfsWith({ [key]: value })).toBe(EXIT_CODES.requestInvalid);
+    expect(calls).toEqual([]);
+    expect(await readdir(mountRoot())).toEqual([]);
+  });
+
+  it("refuses unknown and missing keys, and a mix of both kinds", async () => {
+    expect(await mountNfsWith({ options: "suid" })).toBe(EXIT_CODES.requestInvalid);
+    expect(await mountNfsWith({ password: "x" })).toBe(EXIT_CODES.requestInvalid);
+    expect(await mountWith({ kind: "nfs" })).toBe(EXIT_CODES.requestInvalid);
+    expect(await mountWith({ kind: "smb" })).toBe(EXIT_CODES.requestInvalid);
+    const { tls: _tls, ...withoutTls } = VALID_NFS;
+    await writeRequest(withoutTls);
+    expect(await runHelper(["mount", ID], dependencies)).toBe(EXIT_CODES.requestInvalid);
+    expect(calls).toEqual([]);
+  });
+
+  it.each([
+    ["mount.nfs4: access denied by server while mounting nas.local:/volume1/media", EXIT_CODES.accessDenied],
+    ["mount.nfs4: Operation not permitted for nas.local:/volume1/media on /mnt", EXIT_CODES.accessDenied],
+    ["mount.nfs4: Failed to resolve server nas.local: Name or service not known", EXIT_CODES.unreachable],
+    ["mount.nfs4: Connection refused", EXIT_CODES.unreachable],
+    ["mount.nfs4: Connection timed out", EXIT_CODES.unreachable],
+    ["mount.nfs4: No route to host", EXIT_CODES.unreachable],
+    ["mount.nfs4: mounting nas.local:/x failed, reason given by server: No such file or directory", EXIT_CODES.noShare],
+    ["mount.nfs4: mount spec nas.local:/x or point /mnt is not a directory", EXIT_CODES.noShare],
+    ["mount.nfs4: requested NFS version or transport protocol is not supported", EXIT_CODES.notSupported],
+    ["mount.nfs4: Protocol not supported", EXIT_CODES.notSupported],
+    ["mount.nfs4: an incorrect mount option was specified", EXIT_CODES.notSupported],
+    ["mount.nfs4: something else", EXIT_CODES.mountFailed],
+  ])("maps %j to its exit code, and leaves no mount point", async (stderr, exitCode) => {
+    failWith = Object.assign(new Error("Command failed"), { code: 32, stderr: `${stderr}\n` });
+    expect(await mountNfsWith({})).toBe(exitCode);
+    expect(await readdir(mountRoot())).toEqual([]);
+    expect(errors.join()).not.toContain("nas.local");
+  });
+
+  it("answers client-missing when mount.nfs4 isn't installed, and unreachable on a timeout", async () => {
+    failWith = Object.assign(new Error("spawn mount.nfs4 ENOENT"), { code: "ENOENT", stderr: "" });
+    expect(await mountNfsWith({})).toBe(EXIT_CODES.clientMissing);
+    failWith = Object.assign(new Error("Command failed"), { killed: true, signal: "SIGTERM", stderr: "" });
+    expect(await mountNfsWith({})).toBe(EXIT_CODES.unreachable);
+  });
+
+  describe("unmount", () => {
+    const failures: unknown[] = [];
+
+    beforeEach(async () => {
+      failures.length = 0;
+      await mkdir(mountPoint());
+      mountInfo = `97 36 0:51 / ${mountPoint()} rw,nosuid shared:9 - nfs4 nas.local:/volume1/media rw\n`;
+      dependencies = {
+        ...dependencies,
+        execFile: async (file, args) => {
+          calls.push({ file, args, credentials: undefined });
+          const failure = failures.shift();
+          if (failure !== undefined) throw failure;
+        },
+      };
+    });
+
+    it("unmounts plainly while the server answers", async () => {
+      expect(await runHelper(["unmount", ID], dependencies)).toBe(EXIT_CODES.ok);
+      expect(calls.map(({ args }) => args)).toEqual([[mountPoint()]]);
+      expect(await exists(mountPoint())).toBe(false);
+    });
+
+    it("forces and detaches the mount only when the plain unmount timed out", async () => {
+      failures.push(Object.assign(new Error("Command failed"), { killed: true, signal: "SIGTERM", stderr: "" }));
+      expect(await runHelper(["unmount", ID], dependencies)).toBe(EXIT_CODES.ok);
+      expect(calls.map(({ args }) => args)).toEqual([[mountPoint()], ["-f", "-l", mountPoint()]]);
+    });
+
+    it.each([
+      ["the plain unmount that timed out", 1],
+      ["the forced one, though it failed,", 2],
+    ])("succeeds once %s has detached the mount", async (_, detachedBy) => {
+      failures.push(
+        Object.assign(new Error("Command failed"), { killed: true, signal: "SIGTERM", stderr: "" }),
+        Object.assign(new Error("Command failed"), { code: 32, stderr: "umount: not mounted.\n" }),
+      );
+      const mounted = mountInfo;
+      dependencies = { ...dependencies, mountInfo: async () => (calls.length < detachedBy ? mounted : "") };
+      expect(await runHelper(["unmount", ID], dependencies)).toBe(EXIT_CODES.ok);
+      expect(calls).toHaveLength(detachedBy);
+      expect(await exists(mountPoint())).toBe(false);
+    });
+
+    it("answers unmount-failed when the mount is still there after the forced try", async () => {
+      failures.push(
+        Object.assign(new Error("Command failed"), { killed: true, signal: "SIGTERM", stderr: "" }),
+        Object.assign(new Error("Command failed"), { code: 32, stderr: "umount.nfs4: device is busy\n" }),
+      );
+      expect(await runHelper(["unmount", ID], dependencies)).toBe(EXIT_CODES.unmountFailed);
+      expect(calls).toHaveLength(2);
+    });
+
+    it("doesn't force a busy mount", async () => {
+      failures.push(Object.assign(new Error("Command failed"), { code: 32, stderr: "umount.nfs4: device is busy\n" }));
+      expect(await runHelper(["unmount", ID], dependencies)).toBe(EXIT_CODES.unmountFailed);
+      expect(calls).toHaveLength(1);
+    });
+  });
+});
+
 describe("lookUpAccount", () => {
   const passwd =
     "root:x:0:0:root:/root:/bin/bash\nnot-unreachable-x:x:5:5::/:/usr/sbin/nologin\nnot-unreachable:x:998:997::/var/lib/not-unreachable:/usr/sbin/nologin\n";
@@ -498,6 +672,8 @@ describe("the exit codes", () => {
       notSupported: 13,
       mountFailed: 14,
       unmountFailed: 15,
+      accessDenied: 16,
+      clientMissing: 17,
     });
   });
 });

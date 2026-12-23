@@ -24,6 +24,7 @@ RuntimeDirectoryMode=0700
 UMask=0077
 Restart=on-failure
 RestartSec=5s
+TimeoutStartSec=4min
 TimeoutStopSec=30s
 
 # Hardening

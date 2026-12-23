@@ -1,10 +1,11 @@
-import { resourceKinds, resourceStates, smbProtocols, unavailableReasons } from "@not-unreachable/contracts";
+import { nfsProtocols, resourceKinds, resourceStates, smbProtocols, unavailableReasons } from "@not-unreachable/contracts";
 import { asc, eq, sql } from "drizzle-orm";
 import type { Db } from "../platform/index.ts";
 import {
   homes,
   resources,
   storedKinds,
+  storedNfsProtocols,
   storedReasons,
   storedSmbProtocols,
   storedStates,
@@ -20,7 +21,8 @@ const sameLists: [
   Same<(typeof storedStates)[number], (typeof resourceStates)[number]>,
   Same<(typeof storedReasons)[number], (typeof unavailableReasons)[number]>,
   Same<(typeof storedSmbProtocols)[number], (typeof smbProtocols)[number]>,
-] = [true, true, true, true];
+  Same<(typeof storedNfsProtocols)[number], (typeof nfsProtocols)[number]>,
+] = [true, true, true, true, true];
 void sameLists;
 
 export type ResourceRowChange = Partial<Omit<ResourceRow, "id" | "kind" | "createdAt">>;

@@ -40,14 +40,17 @@ describe("the mount retries", () => {
   it("are checked by a job every minute", async () => {
     const registered: JobDefinition[] = [];
     const jobs: JobScheduler = { register: (job) => registered.push(job), start: () => undefined, stop: () => undefined };
-    let runs = 0;
+    const runs: string[] = [];
     scheduleResourceRetries(jobs, {
       retryDue: async () => {
-        runs += 1;
+        runs.push("retryDue");
+      },
+      checkReachable: async () => {
+        runs.push("checkReachable");
       },
     });
     expect(registered).toMatchObject([{ name: RESOURCE_MOUNT_RETRIES_JOB, intervalMs: MINUTE_MS }]);
     await registered[0]?.run();
-    expect(runs).toBe(1);
+    expect(runs).toEqual(["retryDue", "checkReachable"]);
   });
 });

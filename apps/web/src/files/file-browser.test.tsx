@@ -14,6 +14,8 @@ import {
   type MockHandler,
 } from "../testing/index.ts";
 
+const serviceUser = { uid: 995, gid: 993 };
+
 interface FakeUpload {
   readonly file: File;
   readonly options: {
@@ -475,7 +477,7 @@ describe("file browser (admin)", () => {
   function adminHandlers(extra: Record<string, MockHandler> = {}): Record<string, MockHandler> {
     return {
       ...baseHandlers({ session: adminSession }),
-      "GET /api/v1/admin/resources": () => json(200, { resources: [media], homeRoot: null }),
+      "GET /api/v1/admin/resources": () => json(200, { resources: [media], homeRoot: null, serviceUser }),
       [`GET ${entriesPath}`]: () => json(200, page("", [docs, report])),
       ...extra,
     };
@@ -554,7 +556,7 @@ describe("file browser (admin)", () => {
     };
     stubApi(
       adminHandlers({
-        "GET /api/v1/admin/resources": () => json(200, { resources: [media, nas], homeRoot: null }),
+        "GET /api/v1/admin/resources": () => json(200, { resources: [media, nas], homeRoot: null, serviceUser }),
         [`GET /api/v1/admin/resources/${nas.id}/entries`]: () => json(200, page("", [report])),
       }),
     );
@@ -575,7 +577,7 @@ describe("file browser (admin)", () => {
   });
 
   it("says when there is no resource to browse", async () => {
-    stubApi(adminHandlers({ "GET /api/v1/admin/resources": () => json(200, { resources: [], homeRoot: null }) }));
+    stubApi(adminHandlers({ "GET /api/v1/admin/resources": () => json(200, { resources: [], homeRoot: null, serviceUser }) }));
     renderApp("/admin/files");
     expect(await screen.findByText("No resources to browse")).toBeDefined();
   });

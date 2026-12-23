@@ -2,8 +2,8 @@ import {
   problemTypes,
   RESOURCE_NAME_MAX_CHARACTERS,
   type Resource,
-  type ResourceCheck,
   type ResourceKind,
+  type ResourceList,
 } from "@not-unreachable/contracts";
 import { Alert, Button, Drawer, Icon, Input, useToast } from "@not-unreachable/design-system";
 import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -13,7 +13,8 @@ import { api } from "../api/index.ts";
 import { errorProp, isProblem, problemMessage } from "../lib/index.ts";
 import { AllowFolderDialog } from "./allow-folder-dialog.tsx";
 import { resourcesQueryKey, saveMutationKey } from "./resource-keys.ts";
-import { folderRefusalOf, ResourceCheckAlert } from "./resource-wording.tsx";
+import { NfsShareForm } from "./nfs-share-form.tsx";
+import { FolderCheckAlert, folderRefusalOf, isShareCheck, type FolderCheck } from "./resource-wording.tsx";
 import { SmbShareForm } from "./smb-share-form.tsx";
 
 export { resourcesQueryKey } from "./resource-keys.ts";
@@ -45,19 +46,27 @@ function errorsOf(draft: Draft): FormErrors {
 
 export interface ResourceDrawerProps {
   readonly state: ResourceDrawerState;
+  /** Undefined until the resources have loaded; the NFS form waits for it. */
+  readonly serviceUser: ResourceList["serviceUser"] | undefined;
   readonly onClose: () => void;
 }
 
+type DrawerWording = { readonly title: string; readonly description: string; readonly submit: string };
+
+const addWording: Record<ResourceKind, DrawerWording> = {
+  local: { title: "Add folder", description: "A folder on the server that NotUnreachable stores files in.", submit: "Add folder" },
+  smb: { title: "Add SMB share", description: "A network share that NotUnreachable mounts and stores files in.", submit: "Add share" },
+  nfs: { title: "Add NFS share", description: "A network share that NotUnreachable mounts and stores files in.", submit: "Add share" },
+};
+
 /** The Drawer's title, description and submit label for what it is open for. */
-function wordingOf(state: NonNullable<ResourceDrawerState>): { title: string; description: string; submit: string } {
+function wordingOf(state: NonNullable<ResourceDrawerState>): DrawerWording {
   if (state.mode === "edit") return { title: "Edit resource", description: state.resource.name, submit: "Save changes" };
-  return state.kind === "smb"
-    ? { title: "Add SMB share", description: "A network share that NotUnreachable mounts and stores files in.", submit: "Add share" }
-    : { title: "Add folder", description: "A folder on the server that NotUnreachable stores files in.", submit: "Add folder" };
+  return addWording[state.kind];
 }
 
-/** The Drawer to add a local folder or an SMB share, or edit a resource. */
-export function ResourceDrawer({ state, onClose }: ResourceDrawerProps) {
+/** The Drawer to add a local folder or a share, or edit a resource. */
+export function ResourceDrawer({ state, serviceUser, onClose }: ResourceDrawerProps) {
   const formId = useId();
   const saving = useIsMutating({ mutationKey: saveMutationKey }) > 0;
   const wording = state === null ? null : wordingOf(state);
@@ -85,6 +94,15 @@ export function ResourceDrawer({ state, onClose }: ResourceDrawerProps) {
       {kind === "smb" && (
         <SmbShareForm key={editing?.id ?? "new-smb"} formId={formId} resource={editing?.kind === "smb" ? editing : null} onDone={onClose} />
       )}
+      {kind === "nfs" && serviceUser !== undefined && (
+        <NfsShareForm
+          key={editing?.id ?? "new-nfs"}
+          formId={formId}
+          resource={editing?.kind === "nfs" ? editing : null}
+          serviceUser={serviceUser}
+          onDone={onClose}
+        />
+      )}
       {kind === "local" && (
         <ResourceForm
           key={editing?.id ?? "new-local"}
@@ -109,7 +127,7 @@ function ResourceForm({ formId, resource, onDone }: ResourceFormProps) {
   const [draft, setDraft] = useState<Draft>({ name: resource?.name ?? "", localPath: resource?.localPath ?? "" });
   const [errors, setErrors] = useState<FormErrors>({});
   /** The last "Check folder" result or refused save, for the path it was about. */
-  const [result, setResult] = useState<ResourceCheck | null>(null);
+  const [result, setResult] = useState<FolderCheck | null>(null);
   /** Whether `result` is a refused save, which goes on by itself once the folder is allowed. */
   const [saveRefused, setSaveRefused] = useState(false);
   /** "Allow this folder" is open; each opening gets a fresh dialog. */
@@ -119,7 +137,7 @@ function ResourceForm({ formId, resource, onDone }: ResourceFormProps) {
   const check = useMutation({
     mutationFn: (localPath: string) => api("checkResource", { body: { kind: "local", localPath } }),
     onMutate: () => setResult(null),
-    onSuccess: setResult,
+    onSuccess: (checked) => setResult(isShareCheck(checked) ? null : checked),
   });
 
   const save = useMutation({
@@ -240,7 +258,7 @@ function ResourceForm({ formId, resource, onDone }: ResourceFormProps) {
         </div>
       </form>
       {check.isError && <Alert tone="danger">{problemMessage(check.error, "Checking the folder did not work. Try again.")}</Alert>}
-      {result !== null && <ResourceCheckAlert result={result} onAllowFolder={openAllow} />}
+      {result !== null && <FolderCheckAlert result={result} onAllowFolder={openAllow} />}
       {result?.outcome === "refused" && (
         <AllowFolderDialog
           key={allowRound}

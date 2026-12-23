@@ -1,19 +1,19 @@
-import { mkdir, open, readFile, unlink } from "node:fs/promises";
+import { mkdir, open, readFile, statfs, unlink } from "node:fs/promises";
 import { join } from "node:path";
-import type { SmbProtocol } from "@not-unreachable/contracts";
+import type { NfsProtocol, SmbProtocol } from "@not-unreachable/contracts";
 import { assertMountId } from "./mount-runner.ts";
 
 /**
- * The app's side of the mount helper's request files (smb.md, "What happens underneath"), and the
- * one look at `/proc/self/mountinfo`: the only file system access of this module outside a
+ * The app's side of the mount helper's request files (smb.md, "What happens underneath"), and its
+ * looks at a mount itself (`/proc/self/mountinfo`, `statfs`): the only file system access of this module outside a
  * resource besides the systemd drop-in, hence its place on the lint rule's `node:fs` allowlist.
  */
 
 export const DEFAULT_MOUNT_REQUESTS_DIR = "/run/not-unreachable/mount-requests";
 export const MOUNT_INFO_PATH = "/proc/self/mountinfo";
 
-/** What the helper reads; the password exists in clear text only here and in its credentials file. */
-export interface MountRequest {
+/** An SMB share as the helper reads it; the password exists in clear text only here and in its credentials file. */
+export interface SmbMountRequest {
   readonly host: string;
   readonly share: string;
   /** "" for the share's top folder. */
@@ -25,6 +25,19 @@ export interface MountRequest {
   readonly vers: SmbProtocol;
   readonly seal: boolean;
 }
+
+/** An NFS share as the helper reads it (nfs.md). */
+export interface NfsMountRequest {
+  readonly kind: "nfs";
+  readonly host: string;
+  readonly exportPath: string;
+  /** "" for the export's top folder. */
+  readonly subfolder: string;
+  readonly vers: NfsProtocol;
+  readonly tls: boolean;
+}
+
+export type MountRequest = SmbMountRequest | NfsMountRequest;
 
 function isMissing(error: unknown): boolean {
   return error instanceof Error && "code" in error && error.code === "ENOENT";
@@ -82,8 +95,24 @@ export function parseMountInfo(content: string): MountInfoEntry[] {
   return entries;
 }
 
-/** Whether `path` is a `cifs` mount now; the last mount on a path is the one in use. */
-export async function isCifsMount(path: string, mountInfoPath: string = MOUNT_INFO_PATH): Promise<boolean> {
+/** The file system type each kind of share has in mountinfo; NFSv4 is `nfs4` whatever its minor version. */
+export type ShareFileSystem = "cifs" | "nfs4";
+
+/** Whether `path` is a mount of this type now; the last mount on a path is the one in use. */
+export async function isMounted(path: string, fsType: ShareFileSystem, mountInfoPath: string = MOUNT_INFO_PATH): Promise<boolean> {
   const entries = parseMountInfo(await readFile(mountInfoPath, "utf8")).filter((entry) => entry.mountPoint === path);
-  return entries.at(-1)?.fsType === "cifs";
+  return entries.at(-1)?.fsType === fsType;
+}
+
+/**
+ * Whether the server behind the mount at `path` answers; a lost one takes until the `soft` mount
+ * gives up. `statfs`, as the kernel answers `stat` from its cache.
+ */
+export async function mountAnswers(path: string): Promise<boolean> {
+  try {
+    await statfs(path);
+    return true;
+  } catch {
+    return false;
+  }
 }

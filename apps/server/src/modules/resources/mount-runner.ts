@@ -60,6 +60,8 @@ const HELPER_FAILURES: ReadonlyMap<number, ShareFailure> = new Map([
   [11, "unreachable"],
   [12, "no-share"],
   [13, "not-supported"],
+  [16, "access-denied"],
+  [17, "client-missing"],
 ]);
 /** Usage, request missing, refused or invalid: the app wrote something the helper wouldn't take. */
 const REQUEST_ERRORS = new Set([2, 3, 4, 5]);

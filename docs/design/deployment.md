@@ -23,7 +23,7 @@ agree.
 | `/opt/not-unreachable/current` | `root:root` | symlink | The release in use, switched atomically (a new symlink renamed over the old). |
 | `/usr/local/bin/not-unreachable` | `root:root` | `0755` | The CLI wrapper (`migrate`, `setup-link`, `reset-admin`, `rotate-key`, `backup`, `allow-folder`, `allow-folders-from-ui`, `update-from-ui`, `update-recover`), for root only. `allow-folder`, `allow-folders-from-ui`, `update-from-ui`, `update-recover` and `rotate-key` run as root; the others run as the service user (below). |
 | `/usr/lib/not-unreachable/` | `root:root` | `0755` | The mount and folder helpers' folder. |
-| `/usr/lib/not-unreachable/mount-helper.mjs` | `root:root` | `0644` | The SMB mount helper, run by `/usr/bin/node` (see [smb.md](smb.md)). |
+| `/usr/lib/not-unreachable/mount-helper.mjs` | `root:root` | `0644` | The mount helper for SMB and NFS shares, run by `/usr/bin/node` (see [smb.md](smb.md) and [nfs.md](nfs.md)). |
 | `/usr/lib/not-unreachable/request-file.mjs` | `root:root` | `0644` | Reads a request file the service wrote; shared by both helpers. |
 | `/usr/lib/not-unreachable/folder-access.mjs` | `root:root` | `0644` | The folder checks and the `resources.conf` writer, shared by the folder helper and `allow-folder`. |
 | `/usr/lib/not-unreachable/folder-helper.mjs` | `root:root` | `0644` | The folder helper (see [Allowing folders from the admin interface](#allowing-folders-from-the-admin-interface)). |
@@ -44,7 +44,7 @@ agree.
 | `/var/lib/not-unreachable-update/status.json` | `root:root` | `0644` | The last update's status (schema in [The update contracts](#the-update-contracts)). Optional: there is none before the first update. |
 | `/var/lib/not-unreachable-update/work/` | `root:root` | `0700` | The lock, the helper's private copies of the spool files and the staged release. |
 | `/srv/not-unreachable/` | `root:root` | `0755` | Parent of the mount root (tmpfiles). |
-| `/srv/not-unreachable/mounts/` | `root:root` | `0755` | SMB mount points, `<resourceId>/` each, made by the helper. Root-owned, so the helper never acts inside a directory the service controls. Inside a mount, everything belongs to the service user (`forceuid`, `dir_mode=0750`). |
+| `/srv/not-unreachable/mounts/` | `root:not-unreachable` | `0750` | Mount points of SMB and NFS shares, `<resourceId>/` each, made by the helper. Root-owned and not writable by the service, so the helper never acts inside a directory the service controls. Closed to other local users, as an NFS share shows them the server's own owners and modes (see [nfs.md](nfs.md)). Inside an SMB mount, everything belongs to the service user (`forceuid`, `dir_mode=0750`). |
 | `/run/not-unreachable/` | `not-unreachable:not-unreachable` | `0700` | Mount and folder request files (short-lived), while the service runs (`RuntimeDirectory`). |
 | `/run/not-unreachable-mount/` | `root:root` | `0700` | The helper's short-lived credentials files, made again at every boot (tmpfiles). |
 | `/etc/systemd/system/not-unreachable.service` | `root:root` | `0644` | The service (below). |
@@ -131,6 +131,7 @@ RuntimeDirectoryMode=0700
 UMask=0077
 Restart=on-failure
 RestartSec=5s
+TimeoutStartSec=4min
 TimeoutStopSec=30s
 
 # Hardening
@@ -174,6 +175,12 @@ WantedBy=multi-user.target
   so the server runs `systemd-notify --ready` (no shell). That message comes
   from a child process, which `NotifyAccess=main` would drop, hence
   `NotifyAccess=all`. Only the service's own processes share its cgroup.
+- `TimeoutStartSec=4min`: the server checks every resource before it listens,
+  and a share whose server went away holds that check until its `soft` mount
+  gives up, which can take longer than systemd's default of 90 seconds. Past
+  the limit systemd would end the start and try again, so one lost share would
+  keep the whole app down. It stays below the update helper's 5-minute limit on
+  a restart.
 - **Local folders**: `ProtectSystem=strict` makes the whole file system
   read-only for the service. A local folder the admin maps must be listed in
   `ReadWritePaths=` (or `ReadOnlyPaths=`) through a drop-in,
@@ -423,8 +430,11 @@ adds none, so there is one source of truth.
 1. The install script (`deploy/install.sh`, run as root from the unpacked
    tarball, by the one-line installer or by hand; the steps for the admin are
    in [docs/install.md](../install.md))
-   checks the host, installs `cifs-utils`, polkit and, when `/usr/bin/node` is
-   missing, Node 24 from NodeSource. It installs the units, the polkit rules
+   checks the host, installs `cifs-utils`, the NFS client (`nfs-common` or
+   `nfs-utils`), polkit and, when `/usr/bin/node` is missing, Node 24 from
+   NodeSource. It disables the rpcbind the NFS client brings along, unless
+   rpcbind was there before, as only NFS 3 uses it. Where the distribution has
+   `ktls-utils`, it installs that and enables `tlshd`, for NFS over TLS. It installs the units, the polkit rules
    (the allow-folder one only while `ALLOW_FOLDERS_FROM_UI=true`), the helpers
    and the CLI, creates the service user (`systemd-sysusers`, with a fixed
    UID and GID: 2000 unless chosen otherwise; an existing user keeps its own),

@@ -1,8 +1,8 @@
 # NotUnreachable
 
 A self-hosted, multi-user file-sharing app that is safe to expose to the
-Internet. One admin maps local folders and SMB shares, browses and manages
-them, and hands out share links with passwords and expiry dates. Invited users
+Internet. One admin maps local folders, SMB shares and NFS shares, browses and
+manages them, and hands out share links with passwords and expiry dates. Invited users
 each get a home folder and see nothing else. Uploads resume after a broken
 connection, and so do downloads.
 
@@ -34,7 +34,8 @@ installing by hand, the reverse proxy, the first admin, backups and uninstall.
 
 The design every part is built on is in [docs/design/](docs/design/README.md):
 the [stack](docs/design/stack.md), the [domain](docs/design/domain.md),
-[deployment](docs/design/deployment.md), [SMB shares](docs/design/smb.md), the
+[deployment](docs/design/deployment.md), [SMB shares](docs/design/smb.md),
+[NFS shares](docs/design/nfs.md), the
 [design system](docs/design/design-system.md) and the
 [threat model](docs/design/threat-model.md). The latest security review is in
 [docs/security/review.md](docs/security/review.md).
@@ -58,7 +59,8 @@ pnpm screenshots        # the light and dark screenshots in docs/screenshots, af
 
 The code is a pnpm workspace: `apps/server` (Fastify), `apps/web` (React),
 `packages/contracts` (the API's types), `packages/design-system`, and
-`deploy/` (the installer, the systemd units and the SMB mount helper).
+`deploy/` (the installer, the systemd units and the mount helper for SMB and
+NFS shares).
 
 Commit messages follow Conventional Commits, as every push to `main` releases
 from them; see [CONTRIBUTING.md](CONTRIBUTING.md).

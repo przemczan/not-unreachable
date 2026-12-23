@@ -11,7 +11,8 @@ export default defineProject({
     name: "server",
     environment: "node",
     include: ["src/**/*.test.ts", "test/**/*.test.ts"],
-    // The SMB integration test needs a real share, systemd and polkit: `pnpm test:smb` (vitest.smb.config.ts).
-    exclude: [...configDefaults.exclude, "src/**/*.smb.test.ts"],
+    // The SMB and NFS integration tests need a real share, systemd and polkit: `pnpm test:smb`
+    // (vitest.smb.config.ts) and `pnpm test:nfs` (vitest.nfs.config.ts).
+    exclude: [...configDefaults.exclude, "src/**/*.smb.test.ts", "src/**/*.nfs.test.ts"],
   },
 });

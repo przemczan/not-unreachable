@@ -300,7 +300,7 @@ Vitest 5. Tailwind stays on 4.x (4.3). What the newer lines changed in the setup
   [domain.md](domain.md#files-and-uploads)).
 - **Reasons.** An open, documented protocol with resume, and server and client
   libraries maintained by the protocol's authors. Staging locally keeps
-  half-finished uploads out of users' folders and SMB shares, and gives one
+  half-finished uploads out of users' folders and network shares, and gives one
   place to enforce quotas and clean up.
 - **Rejected.** *Our own chunk protocol*: reinvents tus, with no resume
   semantics others have tested. *Multipart form upload*: no resume.
@@ -363,7 +363,8 @@ Vitest 5. Tailwind stays on 4.x (4.3). What the newer lines changed in the setup
   table-driven tests: traversal strings, symlinks, FIFOs, a TOCTOU swap.
   Playwright 1.x runs the end-to-end flows (first-run admin setup, login with
   2FA, upload/resume, share link) against the built server. The SMB code path
-  is tested against a Samba container in CI (see [smb.md](smb.md#testing)).
+  is tested against a Samba container in CI (see [smb.md](smb.md#testing)), and
+  the NFS one against a kernel NFS server (see [nfs.md](nfs.md#testing)).
 - **Rejected.** *Jest*: slower ESM and TS support. *Cypress*: Playwright covers
   several browsers and passkey testing (virtual authenticators) better.
 
@@ -382,7 +383,7 @@ not-unreachable/
 │  ├─ design-system/       @not-unreachable/design-system – rebranded tokens, Tailwind theme, components, lint rules
 │  └─ tsconfig/            shared tsconfig bases
 ├─ deploy/                 systemd units, polkit rule, Caddy/nginx examples, install script
-│  └─ mount-helper/        the SMB mount helper: TypeScript, node: built-ins only, built into one .mjs file
+│  └─ mount-helper/        the SMB and NFS mount helper: TypeScript, node: built-ins only, built into one .mjs file
 ├─ docs/design/            this design
 └─ pnpm-workspace.yaml
 ```

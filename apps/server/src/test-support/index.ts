@@ -10,5 +10,6 @@ export * from "./passkeys.ts";
 export * from "./files.ts";
 export * from "./share-links.ts";
 export * from "./mounts.ts";
+export * from "./live-mounts.ts";
 export * from "./sessions.ts";
 export * from "./updates.ts";

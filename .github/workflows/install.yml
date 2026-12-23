@@ -3,7 +3,7 @@ name: Install
 # Full installs from a locally built release tarball (docs/install.md): Ubuntu 24.04 on x64 and
 # arm64, Debian 12 and Fedora in systemd containers, and AlmaLinux 9 with SELinux enforcing in a VM.
 # Ubuntu and AlmaLinux also run the mount propagation test (docs/design/smb.md, "Mount propagation
-# and the hardened service") against a Samba container.
+# and the hardened service") against a Samba container and the runner's own NFS server.
 on:
   pull_request:
     paths:
@@ -93,9 +93,11 @@ jobs:
     timeout-minutes: 20
     env:
       SMB_TEST_HOST: 127.0.0.1
+      NFS_TEST_HOST: nfs.test
       SMB_TEST_SHARE: nutest
       SMB_TEST_USERNAME: nutest
       SMB_TEST_PASSWORD: nutest-password
+      NFS_TEST_EXPORT: /srv/nfs-test/shared
     steps:
       - uses: actions/checkout@v5
         with:
@@ -111,6 +113,12 @@ jobs:
         # major at /usr/bin/node.
         run: |
           if [ -e /usr/bin/node ]; then /usr/bin/node --version; sudo rm -f /usr/bin/node; fi
+      - name: Make sure the runner has no NFS client or rpcbind
+        # The installer brings both, and disables only an rpcbind that wasn't there before.
+        run: |
+          for package in nfs-common rpcbind; do
+            if dpkg --status "$package" >/dev/null 2>&1; then sudo apt-get purge -y "$package"; fi
+          done
       - name: Make a local folder to allow
         run: sudo install -d -o root -g root -m 0755 /srv/media
       - name: Install
@@ -124,6 +132,12 @@ jobs:
           systemctl list-timers not-unreachable-backup.timer --no-pager
           sudo systemd-analyze security --no-pager not-unreachable.service | tail -n 1
           sudo systemd-analyze security --no-pager not-unreachable-allow-folder.service | tail -n 1
+          command -v mount.nfs4
+          systemctl is-enabled --quiet tlshd.service
+          if systemctl is-active --quiet rpcbind.service rpcbind.socket ||
+            systemctl is-enabled --quiet rpcbind.service rpcbind.socket; then
+            echo "::error::rpcbind, which came with the NFS client, is still enabled or running" >&2; exit 1
+          fi
       - name: Allow a folder through the folder helper, as the admin interface does
         # The service user may start the helper's unit only while ALLOW_FOLDERS_FROM_UI=true (the
         # polkit rule), and the helper itself refuses while it is off.
@@ -164,11 +178,16 @@ jobs:
           deploy/test/wait-for-samba.sh
       - name: Run the propagation test
         run: sudo --preserve-env=SMB_TEST_HOST,SMB_TEST_SHARE,SMB_TEST_USERNAME,SMB_TEST_PASSWORD deploy/test/propagation.sh
-      - name: Show the Samba container and CIFS kernel logs
+      - name: Start the NFS server
+        run: sudo deploy/test/nfs-server.sh start "$(id -u not-unreachable)" "$(id -g not-unreachable)"
+      - name: Run the propagation test against the NFS server
+        run: sudo --preserve-env=NFS_TEST_HOST,NFS_TEST_EXPORT deploy/test/propagation.sh nfs
+      - name: Show the Samba container's, the NFS server's and the kernel's logs
         if: failure()
         run: |
           docker logs samba || true
-          sudo dmesg | grep -i cifs || true
+          sudo journalctl --no-pager -u nfs-server -u nfs-mountd || true
+          sudo dmesg | grep -iE 'cifs|nfs|rpc' || true
       - name: Run a backup through the CLI
         run: |
           sudo not-unreachable backup
@@ -214,6 +233,7 @@ jobs:
       SMB_TEST_SHARE: nutest
       SMB_TEST_USERNAME: nutest
       SMB_TEST_PASSWORD: nutest-password
+      NFS_TEST_EXPORT: /srv/nfs-test/shared
     steps:
       - uses: actions/checkout@v5
         with:
@@ -238,12 +258,16 @@ jobs:
             --env 'SAMBA_VOLUME_CONFIG_nutest=[nutest]; path = /tmp; valid users = nutest; guest ok = no; read only = no; browseable = yes; smb encrypt = required' \
             ghcr.io/servercontainers/samba:smbd-only-a3.22.1-s4.21.4-r4
           deploy/test/wait-for-samba.sh
+      - name: Start the NFS server
+        # 2000 is the service user's ID in the VM, the installer's default.
+        run: sudo deploy/test/nfs-server.sh start 2000 2000
       - run: deploy/test/selinux-vm.sh out/*.tar.gz "$RUNNER_TEMP/alma9"
-      - name: Show the Samba container and CIFS kernel logs
+      - name: Show the Samba container's, the NFS server's and the kernel's logs
         if: failure()
         run: |
           docker logs samba || true
-          sudo dmesg | grep -i cifs || true
+          sudo journalctl --no-pager -u nfs-server -u nfs-mountd || true
+          sudo dmesg | grep -iE 'cifs|nfs|rpc' || true
       - name: Show the VM's console
         if: failure()
         run: tail -n 200 "$RUNNER_TEMP/alma9/console.log" || true

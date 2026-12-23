@@ -16,6 +16,7 @@
     "test": "vitest run",
     "test:helper-root": "vitest run --config deploy/mount-helper/vitest.root.config.ts",
     "test:smb": "vitest run --config apps/server/vitest.smb.config.ts",
+    "test:nfs": "vitest run --config apps/server/vitest.nfs.config.ts",
     "test:e2e": "playwright test",
     "screenshots": "playwright test --config playwright.screenshots.config.ts"
   },

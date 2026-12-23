@@ -3,7 +3,7 @@ import { integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core
 
 // Literals, not the contracts' arrays: drizzle-kit loads this file without the contracts package.
 // repository.ts checks they equal the contracts'.
-export const storedKinds = ["local", "smb"] as const;
+export const storedKinds = ["local", "smb", "nfs"] as const;
 export const storedStates = ["available", "unavailable"] as const;
 export const storedReasons = [
   "missing",
@@ -16,12 +16,16 @@ export const storedReasons = [
   "not-supported",
   "mount-failed",
   "helper-unavailable",
+  "access-denied",
+  "client-missing",
+  "share-not-writable",
 ] as const;
 export const storedSmbProtocols = ["3.1.1", "3.0", "2.1"] as const;
+export const storedNfsProtocols = ["4.2", "4.1", "4.0"] as const;
 
 /**
  * Every resource the admin mapped. The columns of one kind stay null on the others' rows; each kind
- * adds its own (`local_path`, `smb_*`), so a new kind never changes the common ones.
+ * adds its own (`local_path`, `smb_*`, `nfs_*`), so a new kind never changes the common ones.
  */
 export const resources = sqliteTable(
   "resources",
@@ -43,6 +47,13 @@ export const resources = sqliteTable(
     smbDomain: text("smb_domain"),
     smbProtocol: text("smb_protocol", { enum: storedSmbProtocols }),
     smbEncrypt: integer("smb_encrypt", { mode: "boolean" }),
+    /** `nfs`: the connection settings (nfs.md); mounted where an SMB share is. */
+    nfsHost: text("nfs_host"),
+    nfsExportPath: text("nfs_export_path"),
+    /** "" for the export's top folder. */
+    nfsSubfolder: text("nfs_subfolder"),
+    nfsProtocol: text("nfs_protocol", { enum: storedNfsProtocols }),
+    nfsEncrypt: integer("nfs_encrypt", { mode: "boolean" }),
     /** The root's real path, fixed when it was saved; startup and Retry check it is still the same. */
     rootRealpath: text("root_realpath").notNull(),
     isHomeRoot: integer("is_home_root", { mode: "boolean" }).notNull().default(false),

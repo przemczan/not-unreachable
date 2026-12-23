@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
@@ -158,6 +158,25 @@ describe("an install into DESTDIR", () => {
     expect(readlinkSync(join(root, "opt/not-unreachable/current"))).toBe("1.2.0");
     expect(existsSync(join(root, "opt/not-unreachable/1.1.0"))).toBe(true);
     expect(existsSync(join(root, "opt/not-unreachable/1.0.0"))).toBe(false);
+  });
+
+  it("closes the mounts folder to other local users, also in an install from when it was 0755", () => {
+    expect(scriptLayout("1.0.0")).toContainEqual({
+      path: "/srv/not-unreachable/mounts",
+      owner: "root:not-unreachable",
+      mode: "750",
+      kind: "d",
+      optional: false,
+    });
+    expect(readRepoFile("deploy/tmpfiles/not-unreachable.conf")).toContain("\nd /srv/not-unreachable/mounts 0750 root not-unreachable -\n");
+    for (const args of [["--yes"], ["--apply-update"]]) {
+      const root = temporaryDirectory();
+      expect(install(makeBundle("1.0.0"), root).status).toBe(0);
+      const mounts = join(root, "srv/not-unreachable/mounts");
+      chmodSync(mounts, 0o755);
+      expect(install(makeBundle("1.1.0"), root, args).status).toBe(0);
+      expect(modeOf(mounts)).toBe("750");
+    }
   });
 
   it("re-runs the same release without changing anything", () => {
@@ -408,6 +427,23 @@ describe("--apply-update", () => {
 
   it("exits 3 for a Node it can't use, as for any other check before changing anything", () => {
     expect(sourced(installScript, "DIE_STATUS=3; check_node v26.1.0").status).toBe(3);
+  });
+
+  it.each([
+    ["warns, and goes on,", "", 1],
+    ["says nothing", "mount.nfs4() { :; }", 0],
+  ])("%s about the NFS client (%j)", (_, nfsClient, warnings) => {
+    const root = temporaryDirectory();
+    expect(install(makeBundle("1.0.0"), root).status).toBe(0);
+    // This host stands in for an installed one: everything but the NFS client is there.
+    const host =
+      'in_destdir() { false; }; existing_service_ids() { echo "2000 2000"; }; mount.cifs() { :; }; systemctl() { :; }; hash -r; PATH=/nonexistent';
+    const checked = sourced(installScript, `${host}; ${nfsClient === "" ? ":" : nfsClient}; check_apply_update v24.22.0; echo passed`, {
+      env: { DESTDIR: root },
+    });
+    expect(checked.status).toBe(0);
+    expect(checked.stdout).toBe("passed\n");
+    expect(checked.stderr.match(/the NFS client is not installed/gu) ?? []).toHaveLength(warnings);
   });
 
   it("takes no other option", () => {

@@ -28,7 +28,7 @@ export class FolderRefusedError extends Error {
   }
 }
 
-/** An SMB share's new settings didn't mount; nothing was saved. */
+/** A share's new settings didn't mount; nothing was saved. */
 export class ShareRefusedError extends Error {
   override readonly name = "ShareRefusedError";
   readonly reason: ShareFailure;

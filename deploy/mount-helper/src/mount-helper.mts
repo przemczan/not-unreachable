@@ -1,7 +1,8 @@
 /**
- * The SMB mount helper (smb.md, "What happens underneath"): with the folder helper, the only code of
- * not-unreachable that runs as root. systemd starts it as `not-unreachable-mount@<id>.service`, which polkit lets the service
- * user start and stop and nothing else.
+ * The mount helper for SMB and NFS shares (smb.md, "What happens underneath", and nfs.md): with the
+ * folder helper, the only code of not-unreachable that runs as root. systemd starts it as
+ * `not-unreachable-mount@<id>.service`, which polkit lets the service user start and stop and
+ * nothing else.
  *
  * Trust boundary: everything the service user can touch is hostile. That is the instance name
  * (`<id>`), the request file and the directory it lies in. So the helper derives every path itself
@@ -23,7 +24,7 @@ import { errorCode, inRequestDirectory, lookUpAccount, readRequest, RequestFileE
 
 export { lookUpAccount, type Account };
 
-/** The exit codes; the server reads them from `ExecMainStatus` and maps 10–13 to a reason. */
+/** The exit codes; the server reads them from `ExecMainStatus` and maps 10–13, 16 and 17 to a reason. */
 export const EXIT_CODES = {
   /** Mounted, or unmounted. */
   ok: 0,
@@ -45,10 +46,14 @@ export const EXIT_CODES = {
   noShare: 12,
   /** The server doesn't speak the protocol version or encryption asked for. */
   notSupported: 13,
-  /** mount.cifs failed for another reason. */
+  /** mount.cifs or mount.nfs4 failed for another reason. */
   mountFailed: 14,
   /** umount failed. */
   unmountFailed: 15,
+  /** NFS: the server doesn't let this host in, or one side refused the other's TLS certificate. */
+  accessDenied: 16,
+  /** NFS: there is no mount.nfs4 on this host. */
+  clientMissing: 17,
 } as const;
 
 export type ExitCode = (typeof EXIT_CODES)[keyof typeof EXIT_CODES];
@@ -76,6 +81,8 @@ export interface HelperDependencies {
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 // Short of systemd's TimeoutStartSec=30s, so the finally blocks still delete the credentials file.
 const EXEC_OPTIONS = { env: { PATH: "/usr/sbin:/usr/bin:/sbin:/bin" }, timeout: 25_000 } as const;
+// Two tries to unmount an NFS share must fit in the 30 seconds the app waits.
+const NFS_UNMOUNT_OPTIONS = { ...EXEC_OPTIONS, timeout: 10_000 } as const;
 
 class Failure extends Error {
   readonly exitCode: ExitCode;
@@ -97,9 +104,12 @@ async function removeFile(path: string): Promise<void> {
 // --- The request -------------------------------------------------------------------------------
 
 const VERSIONS = ["3.1.1", "3.0", "2.1"] as const;
-const REQUEST_KEYS = ["host", "share", "subfolder", "username", "password", "domain", "vers", "seal"];
+const SMB_REQUEST_KEYS = ["host", "share", "subfolder", "username", "password", "domain", "vers", "seal"];
+const NFS_VERSIONS = ["4.2", "4.1", "4.0"] as const;
+const NFS_REQUEST_KEYS = ["kind", "host", "exportPath", "subfolder", "vers", "tls"];
 
-export interface ShareRequest {
+export interface SmbRequest {
+  readonly kind: "smb";
   readonly host: string;
   readonly share: string;
   readonly subfolder: string;
@@ -109,6 +119,17 @@ export interface ShareRequest {
   readonly vers: (typeof VERSIONS)[number];
   readonly seal: boolean;
 }
+
+export interface NfsRequest {
+  readonly kind: "nfs";
+  readonly host: string;
+  readonly exportPath: string;
+  readonly subfolder: string;
+  readonly vers: (typeof NFS_VERSIONS)[number];
+  readonly tls: boolean;
+}
+
+export type ShareRequest = SmbRequest | NfsRequest;
 
 const HOST_NAME = /^[A-Za-z0-9.-]{1,253}$/u;
 // IPv6 without brackets or a zone id: a zone id could hold any character.
@@ -129,19 +150,28 @@ function isPathName(text: string, pattern: RegExp): boolean {
   return pattern.test(text) && !hasControlCharacter(text) && text !== "." && text !== "..";
 }
 
+/** `/`-separated folder names. Splitting keeps empty ones, so a leading, trailing or doubled slash fails too. */
+function isFolderPath(path: string): boolean {
+  return path.length <= 1024 && path.split("/").every((segment) => isPathName(segment, SEGMENT));
+}
+
 const VALIDATORS: Readonly<Record<string, (text: string) => boolean>> = {
   host: (host) => HOST_NAME.test(host) || (isIP(host) === 6 && IPV6.test(host)),
   share: (share) => isPathName(share, SHARE),
-  // Splitting keeps empty segments, so a leading, trailing or doubled slash fails too.
-  subfolder: (path) => path === "" || (path.length <= 1024 && path.split("/").every((segment) => isPathName(segment, SEGMENT))),
+  exportPath: (path) => path === "/" || (path.startsWith("/") && isFolderPath(path.slice(1))),
+  subfolder: (path) => path === "" || isFolderPath(path),
   username: (name) => ACCOUNT_NAME.test(name) && !hasControlCharacter(name),
   domain: (name) => name === "" || (ACCOUNT_NAME.test(name) && !hasControlCharacter(name)),
   // It goes only into the credentials file, one line per field.
   password: (password) => password.length >= 1 && password.length <= 256 && !/[\n\r\0]/u.test(password),
 };
 
-function isVersion(value: unknown): value is ShareRequest["vers"] {
+function isVersion(value: unknown): value is SmbRequest["vers"] {
   return VERSIONS.some((version) => version === value);
+}
+
+function isNfsVersion(value: unknown): value is NfsRequest["vers"] {
+  return NFS_VERSIONS.some((version) => version === value);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -159,24 +189,21 @@ function stringField(record: Record<string, unknown>, key: string): string {
   return value;
 }
 
-/** Parses and validates the request; error messages name the field, never its value. */
-export function parseRequest(content: Uint8Array): ShareRequest {
-  let value: unknown;
-  try {
-    value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(content));
-  } catch {
-    throw invalid("the request is not UTF-8 JSON");
-  }
-  if (!isRecord(value)) throw invalid("the request is not a JSON object");
-  const keys = Object.keys(value);
-  if (keys.length !== REQUEST_KEYS.length || !keys.every((key) => REQUEST_KEYS.includes(key))) {
+function requireKeys(record: Record<string, unknown>, expected: readonly string[]): void {
+  const keys = Object.keys(record);
+  if (keys.length !== expected.length || !keys.every((key) => expected.includes(key))) {
     throw invalid("the request has missing or unknown fields");
   }
+}
+
+function parseSmbRequest(value: Record<string, unknown>): SmbRequest {
+  requireKeys(value, SMB_REQUEST_KEYS);
   const seal = value["seal"];
   const vers = value["vers"];
   if (typeof seal !== "boolean") throw invalid("the request's seal is not valid");
   if (!isVersion(vers)) throw invalid("the request's vers is not valid");
   return {
+    kind: "smb",
     host: stringField(value, "host"),
     share: stringField(value, "share"),
     subfolder: stringField(value, "subfolder"),
@@ -187,6 +214,40 @@ export function parseRequest(content: Uint8Array): ShareRequest {
     // SMB 2.1 has no encryption.
     seal: seal && vers !== "2.1",
   };
+}
+
+function parseNfsRequest(value: Record<string, unknown>): NfsRequest {
+  requireKeys(value, NFS_REQUEST_KEYS);
+  const tls = value["tls"];
+  const vers = value["vers"];
+  if (typeof tls !== "boolean") throw invalid("the request's tls is not valid");
+  if (!isNfsVersion(vers)) throw invalid("the request's vers is not valid");
+  const host = stringField(value, "host");
+  // The address starts with the host, so mount.nfs4 would read a leading "-" as an option.
+  if (host.startsWith("-")) throw invalid("the request's host is not valid");
+  return {
+    kind: "nfs",
+    host,
+    exportPath: stringField(value, "exportPath"),
+    subfolder: stringField(value, "subfolder"),
+    vers,
+    tls,
+  };
+}
+
+/**
+ * Parses and validates the request; error messages name the field, never its value. An NFS request
+ * says `"kind":"nfs"`; one without it is an SMB request, which has no such field.
+ */
+export function parseRequest(content: Uint8Array): ShareRequest {
+  let value: unknown;
+  try {
+    value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(content));
+  } catch {
+    throw invalid("the request is not UTF-8 JSON");
+  }
+  if (!isRecord(value)) throw invalid("the request is not a JSON object");
+  return value["kind"] === "nfs" ? parseNfsRequest(value) : parseSmbRequest(value);
 }
 
 // --- Root-owned directories and files ------------------------------------------------------------
@@ -208,7 +269,7 @@ async function makeDirectory(path: string, mode: number): Promise<void> {
   }
 }
 
-async function writeCredentials(path: string, request: ShareRequest): Promise<void> {
+async function writeCredentials(path: string, request: SmbRequest): Promise<void> {
   await removeFile(path);
   const handle = await open(path, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
   try {
@@ -220,7 +281,7 @@ async function writeCredentials(path: string, request: ShareRequest): Promise<vo
 }
 
 /** `mount.cifs`'s arguments; every option is the helper's own. */
-export function mountArguments(request: ShareRequest, mountPoint: string, credentials: string, account: Account): string[] {
+export function mountArguments(request: SmbRequest, mountPoint: string, credentials: string, account: Account): string[] {
   const ipv6 = isIP(request.host) === 6;
   const subfolder = request.subfolder === "" ? "" : `/${request.subfolder}`;
   const unc = `//${ipv6 ? `[${request.host}]` : request.host}/${request.share}${subfolder}`;
@@ -254,12 +315,41 @@ const ERRNO_EXIT_CODES = new Map<number, ExitCode>([
   ...[93, 95].map((errno) => [errno, EXIT_CODES.notSupported] as const),
 ]);
 
+/** `mount.nfs4`'s arguments; every option is the helper's own (nfs.md, "Mount options"). */
+export function nfsMountArguments(request: NfsRequest, mountPoint: string): string[] {
+  const host = isIP(request.host) === 6 ? `[${request.host}]` : request.host;
+  const base = request.exportPath === "/" ? "" : request.exportPath;
+  const path = request.subfolder === "" ? request.exportPath : `${base}/${request.subfolder}`;
+  const options = [
+    `vers=${request.vers}`,
+    "sec=sys",
+    // A request to a server that stopped answering fails after 10 + 20 + 30 seconds.
+    "soft",
+    "timeo=100",
+    "retrans=2",
+    // One try: mount.nfs4 would go on for 2 minutes, past this helper's own timeout.
+    "retry=0",
+    "nosuid",
+    "nodev",
+    "noexec",
+    // Left out when off, since a kernel or nfs-utils without NFS over TLS refuses the option itself.
+    ...(request.tls ? ["xprtsec=tls"] : []),
+  ];
+  return [`${host}:${path}`, mountPoint, "-o", options.join(",")];
+}
+
+function wasKilled(error: unknown): boolean {
+  return typeof error === "object" && error !== null && "killed" in error && error.killed === true;
+}
+
+function stderrOf(error: unknown): string {
+  return typeof error === "object" && error !== null && "stderr" in error ? String(error.stderr) : "";
+}
+
 /** Names a mount.cifs failure from its `mount error(N)` line. */
 export function mountFailure(error: unknown): Failure {
-  if (typeof error === "object" && error !== null && "killed" in error && error.killed === true) {
-    return new Failure(EXIT_CODES.unreachable, "mount.cifs timed out");
-  }
-  const stderr = typeof error === "object" && error !== null && "stderr" in error ? String(error.stderr) : "";
+  if (wasKilled(error)) return new Failure(EXIT_CODES.unreachable, "mount.cifs timed out");
+  const stderr = stderrOf(error);
   const errno = /mount error\((\d+)\)/u.exec(stderr)?.[1];
   if (errno !== undefined) {
     return new Failure(ERRNO_EXIT_CODES.get(Number(errno)) ?? EXIT_CODES.mountFailed, `mount.cifs failed: mount error(${errno})`);
@@ -268,7 +358,52 @@ export function mountFailure(error: unknown): Failure {
   return new Failure(EXIT_CODES.mountFailed, "mount.cifs failed");
 }
 
+/** mount.nfs4 always exits 32 and names the problem only in words, untranslated as it runs without a locale. */
+const NFS_FAILURES: readonly (readonly [pattern: RegExp, exitCode: ExitCode, message: string])[] = [
+  [/access denied by server|permission denied|operation not permitted/iu, EXIT_CODES.accessDenied, "access denied"],
+  [
+    /failed to resolve server|connection refused|connection timed out|connection reset|no route to host|network is unreachable|host is down/iu,
+    EXIT_CODES.unreachable,
+    "the server can't be reached",
+  ],
+  [/no such file or directory|is not a directory|not a directory/iu, EXIT_CODES.noShare, "no such export or folder"],
+  [
+    /version or transport protocol is not supported|protocol not supported|operation not supported|incorrect mount option/iu,
+    EXIT_CODES.notSupported,
+    "the version or TLS isn't supported",
+  ],
+];
+
+/** Names a mount.nfs4 failure from its message, which holds the address and so is never repeated. */
+export function nfsMountFailure(error: unknown): Failure {
+  if (errorCode(error) === "ENOENT") return new Failure(EXIT_CODES.clientMissing, "mount.nfs4 is not installed");
+  if (wasKilled(error)) return new Failure(EXIT_CODES.unreachable, "mount.nfs4 timed out");
+  const stderr = stderrOf(error);
+  const failure = NFS_FAILURES.find(([pattern]) => pattern.test(stderr));
+  if (failure === undefined) return new Failure(EXIT_CODES.mountFailed, "mount.nfs4 failed");
+  return new Failure(failure[1], `mount.nfs4 failed: ${failure[2]}`);
+}
+
 // --- The two verbs -------------------------------------------------------------------------------
+
+/** Makes the mount point and runs the mount program on it; a failed mount leaves no mount point. */
+async function mountAt(
+  mountPoint: string,
+  dependencies: HelperDependencies,
+  program: "mount.cifs" | "mount.nfs4",
+  args: readonly string[],
+  failureOf: (error: unknown) => Failure,
+): Promise<void> {
+  await makeDirectory(mountPoint, 0o755);
+  await requireDirectory(mountPoint, dependencies.rootUid);
+  try {
+    await dependencies.execFile(program, args, EXEC_OPTIONS);
+  } catch (error) {
+    // Only an empty directory goes; one that holds an earlier mount stays.
+    await rmdir(mountPoint).catch(() => undefined);
+    throw failureOf(error);
+  }
+}
 
 async function mount(id: string, dependencies: HelperDependencies): Promise<void> {
   const account = await dependencies.serviceUser();
@@ -286,29 +421,53 @@ async function mount(id: string, dependencies: HelperDependencies): Promise<void
   const request = parseRequest(content);
 
   await requireDirectory(dependencies.mountRoot, dependencies.rootUid);
+  const mountPoint = join(dependencies.mountRoot, id);
+  if (request.kind === "nfs") {
+    await mountAt(mountPoint, dependencies, "mount.nfs4", nfsMountArguments(request, mountPoint), nfsMountFailure);
+    return;
+  }
   await makeDirectory(dependencies.credentialsDir, 0o700);
   await requireDirectory(dependencies.credentialsDir, dependencies.rootUid, 0o700);
   const credentials = join(dependencies.credentialsDir, `${id}.cred`);
-  const mountPoint = join(dependencies.mountRoot, id);
   try {
     await writeCredentials(credentials, request);
-    await makeDirectory(mountPoint, 0o755);
-    await requireDirectory(mountPoint, dependencies.rootUid);
-    try {
-      await dependencies.execFile("mount.cifs", mountArguments(request, mountPoint, credentials, account), EXEC_OPTIONS);
-    } catch (error) {
-      // Only an empty directory goes; one that holds an earlier mount stays.
-      await rmdir(mountPoint).catch(() => undefined);
-      throw mountFailure(error);
-    }
+    await mountAt(mountPoint, dependencies, "mount.cifs", mountArguments(request, mountPoint, credentials, account), mountFailure);
   } finally {
     await removeFile(credentials);
   }
 }
 
-/** Whether `/proc/self/mountinfo` lists the path as a mount point (its fifth field). */
-export function isMountPoint(mountInfo: string, path: string): boolean {
-  return mountInfo.split("\n").some((line) => line.split(" ")[4] === path);
+/** The type of the file system `/proc/self/mountinfo` lists at the path (its fifth field), or undefined when none is mounted there. */
+export function mountedType(mountInfo: string, path: string): string | undefined {
+  // The last mount on a path is the one in use.
+  const fields = mountInfo
+    .split("\n")
+    .map((line) => line.split(" "))
+    .findLast((line) => line[4] === path);
+  return fields?.[fields.indexOf("-") + 1];
+}
+
+async function unmountAt(mountPoint: string, type: string, dependencies: HelperDependencies): Promise<void> {
+  if (type !== "nfs4") {
+    await dependencies.execFile("umount", [mountPoint], EXEC_OPTIONS);
+    return;
+  }
+  try {
+    await dependencies.execFile("umount", [mountPoint], NFS_UNMOUNT_OPTIONS);
+  } catch (error) {
+    if (!wasKilled(error)) throw error;
+    // The server stopped answering. The kernel detaches a mount before it waits for the server, so
+    // it may be gone already, and unmounting it again would fail.
+    const isMounted = async (): Promise<boolean> => mountedType(await dependencies.mountInfo(), mountPoint) !== undefined;
+    if (!(await isMounted())) return;
+    // Give up what the server still owes and detach the mount. Never the first try, which would cut
+    // off requests a working server is still answering.
+    try {
+      await dependencies.execFile("umount", ["-f", "-l", mountPoint], NFS_UNMOUNT_OPTIONS);
+    } catch (forceError) {
+      if (await isMounted()) throw forceError;
+    }
+  }
 }
 
 async function unmount(id: string, dependencies: HelperDependencies): Promise<void> {
@@ -318,9 +477,10 @@ async function unmount(id: string, dependencies: HelperDependencies): Promise<vo
 
   await requireDirectory(dependencies.mountRoot, dependencies.rootUid);
   const mountPoint = join(dependencies.mountRoot, id);
-  if (isMountPoint(await dependencies.mountInfo(), mountPoint)) {
+  const type = mountedType(await dependencies.mountInfo(), mountPoint);
+  if (type !== undefined) {
     try {
-      await dependencies.execFile("umount", [mountPoint], EXEC_OPTIONS);
+      await unmountAt(mountPoint, type, dependencies);
     } catch {
       throw new Failure(EXIT_CODES.unmountFailed, "umount failed");
     }

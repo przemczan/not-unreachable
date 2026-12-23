@@ -11,6 +11,8 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { adminSession, baseHandlers, json, renderApp, requestsTo, stubApi, type MockHandler } from "../testing/index.ts";
 
+const serviceUser = { uid: 995, gid: 993 };
+
 const DAY_MS = 24 * 60 * 60 * 1000;
 const now = Date.now();
 const iso = (offsetMs: number) => new Date(now + offsetMs).toISOString();
@@ -119,7 +121,7 @@ const links: ShareLink[] = [
 function handlers(extra: Record<string, MockHandler> = {}): Record<string, MockHandler> {
   return {
     ...baseHandlers({ session: adminSession }),
-    "GET /api/v1/admin/resources": () => json(200, { resources: [media], homeRoot: null }),
+    "GET /api/v1/admin/resources": () => json(200, { resources: [media], homeRoot: null, serviceUser }),
     [`GET /api/v1/admin/resources/${media.id}/entries`]: () => json(200, entries),
     "GET /api/v1/admin/share-links": () => json(200, { shareLinks: links, nextCursor: null } satisfies ShareLinksPage),
     "GET /api/v1/admin/users": () => json(200, { users: [una, bob, dee, eve], defaultQuotaBytes: 0 }),

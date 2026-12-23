@@ -151,6 +151,7 @@ export function createLocalFolderKind(dependencies: LocalFolderDependencies): Re
     },
     onStartup: async () => undefined,
     // A local folder comes back when the admin fixes it on the host and presses Retry.
+    isReachable: async () => true,
     dueForRetry: () => [],
     present: (row) => ({ kind: "local", localPath: storedPath(row) }),
   };

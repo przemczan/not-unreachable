@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ShareFailure } from "@not-unreachable/contracts";
-import type { MountOutcome, MountRunner } from "../modules/resources/index.ts";
+import type { MountOutcome, MountRunner, ShareFileSystem } from "../modules/resources/index.ts";
 
 /** A request file as the fake helper found it when its unit started. */
 export interface ReceivedMountRequest {
@@ -85,13 +85,13 @@ function escapeMountPath(path: string): string {
   return path.replaceAll("\\", String.raw`\134`).replaceAll(" ", String.raw`\040`);
 }
 
-/** Writes a mountinfo file in which each of `cifsMounts` is a `cifs` mount, after a root line. */
-export function writeMountInfo(file: string, cifsMounts: readonly string[]): void {
+/** Writes a mountinfo file in which each of `mounts` is a mount of the type, after a root line. */
+export function writeMountInfo(file: string, mounts: readonly string[], fsType: ShareFileSystem = "cifs"): void {
   const lines = [
     "22 1 8:1 / / rw,relatime shared:1 - ext4 /dev/sda1 rw",
-    ...cifsMounts.map(
+    ...mounts.map(
       (path, index) =>
-        `${String(100 + index)} 22 0:${String(50 + index)} / ${escapeMountPath(path)} rw,nosuid,nodev,noexec - cifs //nas/share rw,vers=3.1.1`,
+        `${String(100 + index)} 22 0:${String(50 + index)} / ${escapeMountPath(path)} rw,nosuid,nodev,noexec - ${fsType} nas rw`,
     ),
   ];
   writeFileSync(file, `${lines.join("\n")}\n`);

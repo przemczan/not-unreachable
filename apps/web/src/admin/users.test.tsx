@@ -13,6 +13,8 @@ import {
   type MockHandler,
 } from "../testing/index.ts";
 
+const serviceUser = { uid: 995, gid: 993 };
+
 const una: User = {
   id: "5c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e01",
   username: "una",
@@ -139,7 +141,7 @@ describe("Admin → Users", () => {
     stubApi(
       handlers([una], [], {
         [`GET ${usersPath}/${una.id}`]: () => json(200, una),
-        "GET /api/v1/admin/resources": () => json(200, { resources: [], homeRoot: null }),
+        "GET /api/v1/admin/resources": () => json(200, { resources: [], homeRoot: null, serviceUser }),
       }),
     );
     await openPage("/admin/users");

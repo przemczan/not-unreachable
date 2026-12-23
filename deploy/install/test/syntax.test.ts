@@ -5,6 +5,7 @@ import { repoRoot, run } from "./support.ts";
 const scripts = [
   "deploy/install.sh",
   "deploy/bin/not-unreachable",
+  "deploy/test/nfs-server.sh",
   "deploy/test/propagation.sh",
   "deploy/test/selinux-vm.sh",
   "deploy/test/systemd-container.sh",

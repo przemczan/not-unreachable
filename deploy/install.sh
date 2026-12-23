@@ -255,25 +255,66 @@ read_bundle_file() {
 # Packages
 
 install_packages() {
-  local manager="$1" node_version="$2"
-  case "$manager" in
-    apt)
-      step "Installing cifs-utils, polkit and ca-certificates"
-      export DEBIAN_FRONTEND=noninteractive
-      apt-get update -q
-      apt-get install -y -q --no-install-recommends cifs-utils polkitd ca-certificates
-      ;;
-    dnf)
-      step "Installing cifs-utils, polkit and ca-certificates"
-      dnf install -y -q cifs-utils polkit ca-certificates
-      ;;
-  esac
+  local manager="$1" node_version="$2" had_rpcbind=false installed=true
+  ! package_installed "$manager" rpcbind || had_rpcbind=true
+  step "Installing cifs-utils, the NFS client, polkit and ca-certificates"
+  install_distribution_packages "$manager" || installed=false
+  # Also after a failure, which may have come once rpcbind was in: the next run would find it there.
+  "$had_rpcbind" || disable_rpcbind "$manager"
+  "$installed" || die "the packages could not be installed."
+  install_tls_handshake "$manager"
   if check_node "$node_version"; then
     step "Using /usr/bin/node $node_version"
     return
   fi
   install_node "$manager"
   check_node "$(/usr/bin/node --version)" || die "Node $NODE_MAJOR did not install to /usr/bin/node."
+}
+
+install_distribution_packages() {
+  case "$1" in
+    apt)
+      export DEBIAN_FRONTEND=noninteractive
+      apt-get update -q &&
+        apt-get install -y -q --no-install-recommends cifs-utils nfs-common polkitd ca-certificates
+      ;;
+    dnf) dnf install -y -q cifs-utils nfs-utils polkit ca-certificates ;;
+  esac
+}
+
+package_installed() {
+  case "$1" in
+    apt) [[ "$(dpkg-query --show --showformat='${db:Status-Status}' "$2" 2>/dev/null)" == installed ]] ;;
+    dnf) rpm --query --quiet "$2" ;;
+  esac
+}
+
+# The NFS client packages depend on rpcbind, which listens on port 111 and which only NFSv3 uses. Called
+# only when this install brought it. Disabled, not masked, so an NFSv3 mount of the admin's still starts it.
+disable_rpcbind() {
+  package_installed "$1" rpcbind || return 0
+  step "Disabling rpcbind, which came with the NFS client and which NFSv4 doesn't use"
+  systemctl disable --now rpcbind.service rpcbind.socket ||
+    warn "could not disable rpcbind, so it may listen on port 111; NotUnreachable doesn't need it."
+}
+
+# NFS over TLS needs tlshd, which does the kernel's TLS handshakes. Not every supported distribution
+# packages it (Debian 12 doesn't), and every other share works without it.
+install_tls_handshake() {
+  if ! install_ktls_utils "$1"; then
+    step "ktls-utils is not available here: NFS shares work, but not with encryption (NFS over TLS)"
+    return
+  fi
+  step "Enabling tlshd, for NFS shares with encryption (NFS over TLS)"
+  systemctl enable --now tlshd.service ||
+    warn "could not start tlshd: NFS shares work, but not with encryption (NFS over TLS)."
+}
+
+install_ktls_utils() {
+  case "$1" in
+    apt) apt-cache show ktls-utils >/dev/null 2>&1 && apt-get install -y -q --no-install-recommends ktls-utils ;;
+    dnf) dnf -q list ktls-utils >/dev/null 2>&1 && dnf install -y -q ktls-utils ;;
+  esac
 }
 
 # Node 24 from NodeSource. Its signing key ships in the tarball (deploy/keys/), so nothing is trusted
@@ -496,7 +537,8 @@ make_directories() {
   make_dir "$UPDATE_STATE_DIR" root:root 0755
   make_dir "$UPDATE_WORK_DIR" root:root 0700
   make_dir "$MOUNTS_PARENT" root:root 0755
-  make_dir "$MOUNTS_DIR" root:root 0755
+  # Closed to other local users: an NFS share shows them the server's own owners and modes.
+  make_dir "$MOUNTS_DIR" "root:$SERVICE_USER" 0750
   # The folder helper's unit can't start unless the folder its ReadWritePaths= names exists.
   make_dir "$DROP_IN_DIR" root:root 0755
   if in_destdir; then
@@ -724,7 +766,7 @@ $UPDATE_STATE_DIR root:root 755 d
 $UPDATE_STATUS_FILE root:root 644 f?
 $UPDATE_WORK_DIR root:root 700 d
 $MOUNTS_PARENT root:root 755 d
-$MOUNTS_DIR root:root 755 d
+$MOUNTS_DIR root:$SERVICE_USER 750 d
 $SERVICE_RUN_DIR $SERVICE_USER:$SERVICE_USER 700 d?
 $HELPER_RUN_DIR root:root 700 d
 $UNIT_DIR/$SERVICE_UNIT root:root 644 f
@@ -1003,6 +1045,9 @@ check_apply_update() {
   check_node "$node_version" || die "there is no $NODE: install this release over SSH."
   command -v mount.cifs >/dev/null || die "cifs-utils is not installed: install this release over SSH, which installs it."
   systemctl cat polkit.service >/dev/null 2>&1 || die "polkit is not installed: install this release over SSH, which installs it."
+  # Not a reason to refuse the update: an install from before NFS shares has none that need it.
+  command -v mount.nfs4 >/dev/null ||
+    warn "the NFS client is not installed, so NFS shares can't be mounted: install this release over SSH, which installs it."
 }
 
 # --apply-update's exit code is the update helper's contract (deployment.md, "The update contracts"): 0
@@ -1132,7 +1177,7 @@ uninstall_main() {
     printf 'backups), the folder list in %s and the service user. Run with --uninstall --purge to\n' "$DROP_IN_DIR"
     printf 'remove those too.\n'
   fi
-  printf 'Node.js, cifs-utils and polkit stay installed.\n'
+  printf 'Node.js, cifs-utils, the NFS client, ktls-utils (its service is tlshd) and polkit stay installed.\n'
 }
 
 # ---------------------------------------------------------------------------------------------------

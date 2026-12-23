@@ -75,6 +75,8 @@ const oldNas: Resource = {
   unavailableReason: "auth",
 };
 
+const serviceUser = { uid: 995, gid: 993 };
+
 const warning = "Traffic to this share is not encrypted";
 
 function handlers(list: ResourceList, extra: Record<string, MockHandler> = {}): Record<string, MockHandler> {
@@ -95,16 +97,22 @@ function rowOf(name: string): HTMLElement {
 }
 
 /** Opens the PageHeader's "Add resource" Menu (the empty state has one too) and picks a kind. */
-async function addResource(kind: "Local folder" | "SMB share"): Promise<HTMLElement> {
+async function addResource(kind: "Local folder" | "SMB share" | "NFS share"): Promise<HTMLElement> {
   const [button] = await screen.findAllByRole("button", { name: "Add resource" });
   if (button === undefined) throw new Error("No Add resource button");
   fireEvent.click(button);
   fireEvent.click(screen.getByRole("menuitem", { name: kind }));
-  return screen.findByRole("dialog", { name: kind === "SMB share" ? "Add SMB share" : "Add folder" });
+  return screen.findByRole("dialog", { name: kind === "Local folder" ? "Add folder" : `Add ${kind}` });
 }
 
 function type(container: HTMLElement, label: string, value: string): void {
   fireEvent.change(within(container).getByLabelText(label), { target: { value } });
+}
+
+function fillInNfsShare(drawer: HTMLElement): void {
+  type(drawer, "Name", "Vault");
+  type(drawer, "Server", "vault.local");
+  type(drawer, "Exported path", "/volume1/media/");
 }
 
 /** Answers "Check folder" with each answer in turn, the last one from then on. */
@@ -177,7 +185,7 @@ function suggested(): (string | null)[] {
 
 describe("resources", () => {
   it("lists each resource with its path, status, the reason it is unavailable and the home root", async () => {
-    stubApi(handlers({ resources: [media, archive], homeRoot: { resourceId: media.id, subpath: "homes" } }));
+    stubApi(handlers({ resources: [media, archive], homeRoot: { resourceId: media.id, subpath: "homes" }, serviceUser }));
     await openPage();
 
     const table = await screen.findByRole("table", { name: "Resources" });
@@ -193,7 +201,10 @@ describe("resources", () => {
 
   it("adds a folder from the Drawer", async () => {
     const fetchMock = stubApi(
-      handlers({ resources: [], homeRoot: null }, { "POST /api/v1/admin/resources": () => json(201, { ...spare, name: "Files" }) }),
+      handlers(
+        { resources: [], homeRoot: null, serviceUser },
+        { "POST /api/v1/admin/resources": () => json(201, { ...spare, name: "Files" }) },
+      ),
     );
     await openPage();
     expect(await screen.findByText("No resources yet")).toBeDefined();
@@ -215,7 +226,7 @@ describe("resources", () => {
     const command = "sudo not-unreachable allow-folder /srv/spare";
     const fetchMock = stubApi(
       handlers(
-        { resources: [], homeRoot: null },
+        { resources: [], homeRoot: null, serviceUser },
         {
           "POST /api/v1/admin/resources/checks": () =>
             json(200, { outcome: "refused", reason: "not-writable", command, allowFromUi: false }),
@@ -246,7 +257,7 @@ describe("resources", () => {
     let answer = 0;
     stubApi(
       handlers(
-        { resources: [], homeRoot: null },
+        { resources: [], homeRoot: null, serviceUser },
         {
           "POST /api/v1/admin/resources": () =>
             ++answer === 1
@@ -270,7 +281,7 @@ describe("resources", () => {
   it("removes a resource after the confirm, and never offers to remove the home root's", async () => {
     const fetchMock = stubApi(
       handlers(
-        { resources: [media, archive], homeRoot: { resourceId: media.id, subpath: "" } },
+        { resources: [media, archive], homeRoot: { resourceId: media.id, subpath: "" }, serviceUser },
         { [`DELETE /api/v1/admin/resources/${archive.id}`]: () => noContent() },
       ),
     );
@@ -294,7 +305,7 @@ describe("resources", () => {
   it("says why the server kept a resource that holds users' homes", async () => {
     stubApi(
       handlers(
-        { resources: [media, spare], homeRoot: { resourceId: media.id, subpath: "" } },
+        { resources: [media, spare], homeRoot: { resourceId: media.id, subpath: "" }, serviceUser },
         {
           [`DELETE /api/v1/admin/resources/${spare.id}`]: () =>
             problem(409, problemTypes.homeRootResource, "In use", undefined, { reason: "holds-homes" }),
@@ -314,7 +325,7 @@ describe("resources", () => {
   it("sets the home root after a confirm saying existing homes stay where they are", async () => {
     const fetchMock = stubApi(
       handlers(
-        { resources: [spare, archive], homeRoot: null },
+        { resources: [spare, archive], homeRoot: null, serviceUser },
         { "PUT /api/v1/admin/home-root": () => json(200, { resourceId: spare.id, subpath: "homes" }) },
       ),
     );
@@ -340,7 +351,9 @@ describe("resources", () => {
     const entriesRoute = `GET /api/v1/admin/resources/${spare.id}/entries`;
 
     async function openWithSpare(extra: Record<string, MockHandler> = {}) {
-      const fetchMock = stubApi(handlers({ resources: [spare, archive], homeRoot: null }, { [entriesRoute]: spareListing, ...extra }));
+      const fetchMock = stubApi(
+        handlers({ resources: [spare, archive], homeRoot: null, serviceUser }, { [entriesRoute]: spareListing, ...extra }),
+      );
       await openPage();
       fireEvent.click(within(await screen.findByRole("radiogroup", { name: "Home root" })).getByRole("radio", { name: "Spare" }));
       return fetchMock;
@@ -407,7 +420,7 @@ describe("resources", () => {
     });
 
     it("lists nothing until an available resource is chosen", async () => {
-      const fetchMock = stubApi(handlers({ resources: [spare, archive], homeRoot: null }, { [entriesRoute]: spareListing }));
+      const fetchMock = stubApi(handlers({ resources: [spare, archive], homeRoot: null, serviceUser }, { [entriesRoute]: spareListing }));
       await openPage();
       await screen.findByRole("radiogroup", { name: "Home root" });
       fireEvent.change(subfolderField(), { target: { value: "h" } });
@@ -432,7 +445,7 @@ describe("resources", () => {
     });
 
     it("offers Allow this folder beside the command when the server allows it", async () => {
-      stubApi(handlers({ resources: [], homeRoot: null }, { "POST /api/v1/admin/resources/checks": checks(notWritable) }));
+      stubApi(handlers({ resources: [], homeRoot: null, serviceUser }, { "POST /api/v1/admin/resources/checks": checks(notWritable) }));
       const { drawer, dialog } = await openAllowDialog();
 
       expect(
@@ -449,7 +462,7 @@ describe("resources", () => {
       let answer = 0;
       const fetchMock = stubApi(
         handlers(
-          { resources: [], homeRoot: null },
+          { resources: [], homeRoot: null, serviceUser },
           {
             "POST /api/v1/admin/resources/checks": checks(notWritable),
             "POST /api/v1/admin/resources/allowed-folders": () =>
@@ -482,7 +495,7 @@ describe("resources", () => {
       const service = health();
       const fetchMock = stubApi(
         handlers(
-          { resources: [], homeRoot: null },
+          { resources: [], homeRoot: null, serviceUser },
           {
             "POST /api/v1/admin/resources/checks": checks(notWritable, { outcome: "ok" }),
             "POST /api/v1/admin/resources/allowed-folders": () => new Response(null, { status: 202 }),
@@ -509,7 +522,7 @@ describe("resources", () => {
       const service = health();
       const fetchMock = stubApi(
         handlers(
-          { resources: [], homeRoot: null },
+          { resources: [], homeRoot: null, serviceUser },
           {
             "POST /api/v1/admin/resources": () =>
               ++added === 1
@@ -544,7 +557,7 @@ describe("resources", () => {
       const detail = "Allowing folders from here isn't set up. Run the install script again on the server.";
       stubApi(
         handlers(
-          { resources: [], homeRoot: null },
+          { resources: [], homeRoot: null, serviceUser },
           {
             "POST /api/v1/admin/resources/checks": checks(notWritable),
             "POST /api/v1/admin/resources/allowed-folders": () => problem(503, problemTypes.serviceUnavailable, "Unavailable", detail),
@@ -560,7 +573,7 @@ describe("resources", () => {
     it("says why a folder can't be allowed from here", async () => {
       stubApi(
         handlers(
-          { resources: [], homeRoot: null },
+          { resources: [], homeRoot: null, serviceUser },
           {
             "POST /api/v1/admin/resources/checks": checks(notWritable),
             "POST /api/v1/admin/resources/allowed-folders": () =>
@@ -577,7 +590,7 @@ describe("resources", () => {
     });
 
     it("shows only the command once allowing from here is turned off", async () => {
-      stubApi(handlers({ resources: [], homeRoot: null }, { "POST /api/v1/admin/resources/checks": checks(notWritable) }));
+      stubApi(handlers({ resources: [], homeRoot: null, serviceUser }, { "POST /api/v1/admin/resources/checks": checks(notWritable) }));
       const { drawer, dialog } = await openAllowDialog();
       allowWith(dialog, "right", "123456");
 
@@ -595,7 +608,7 @@ describe("resources", () => {
       const service = health();
       stubApi(
         handlers(
-          { resources: [], homeRoot: null },
+          { resources: [], homeRoot: null, serviceUser },
           {
             "POST /api/v1/admin/resources/checks": checks(notWritable, { outcome: "ok" }),
             "POST /api/v1/admin/resources/allowed-folders": () => Promise.reject(new TypeError("Failed to fetch")),
@@ -615,7 +628,7 @@ describe("resources", () => {
       const service = health();
       const fetchMock = stubApi(
         handlers(
-          { resources: [], homeRoot: null },
+          { resources: [], homeRoot: null, serviceUser },
           {
             "POST /api/v1/admin/resources/checks": checks(notWritable, { outcome: "ok" }),
             "POST /api/v1/admin/resources/allowed-folders": () => new Response(null, { status: 202 }),
@@ -640,7 +653,7 @@ describe("resources", () => {
 
   describe("SMB shares", () => {
     it("lists a share by its address, with the warning when its traffic isn't encrypted", async () => {
-      stubApi(handlers({ resources: [nas, oldNas], homeRoot: null }));
+      stubApi(handlers({ resources: [nas, oldNas], homeRoot: null, serviceUser }));
       await openPage();
       await screen.findByRole("table", { name: "Resources" });
 
@@ -655,7 +668,10 @@ describe("resources", () => {
 
     it("adds a share, warning in the form when encryption is turned off", async () => {
       const fetchMock = stubApi(
-        handlers({ resources: [], homeRoot: null }, { "POST /api/v1/admin/resources": () => json(201, { ...nas, encrypt: false }) }),
+        handlers(
+          { resources: [], homeRoot: null, serviceUser },
+          { "POST /api/v1/admin/resources": () => json(201, { ...nas, encrypt: false }) },
+        ),
       );
       await openPage();
       const drawer = await addResource("SMB share");
@@ -692,7 +708,7 @@ describe("resources", () => {
     });
 
     it("turns encryption off and the Switch off for SMB 2.1, with the warning", async () => {
-      stubApi(handlers({ resources: [], homeRoot: null }));
+      stubApi(handlers({ resources: [], homeRoot: null, serviceUser }));
       await openPage();
       const drawer = await addResource("SMB share");
 
@@ -712,7 +728,7 @@ describe("resources", () => {
       let answer = 0;
       const fetchMock = stubApi(
         handlers(
-          { resources: [], homeRoot: null },
+          { resources: [], homeRoot: null, serviceUser },
           {
             "POST /api/v1/admin/resources/checks": () =>
               ++answer === 1 ? json(200, { outcome: "connected", folderCount: 5 }) : json(200, { outcome: "failed", reason: "auth" }),
@@ -768,7 +784,7 @@ describe("resources", () => {
     it("says why the server refused to save a share that doesn't mount", async () => {
       stubApi(
         handlers(
-          { resources: [], homeRoot: null },
+          { resources: [], homeRoot: null, serviceUser },
           {
             "POST /api/v1/admin/resources": () =>
               problem(422, problemTypes.shareRefused, "Refused", undefined, { reason: "helper-unavailable" }),
@@ -791,7 +807,7 @@ describe("resources", () => {
     it("edits a share: only the changed fields, and the saved password when it is left empty", async () => {
       const fetchMock = stubApi(
         handlers(
-          { resources: [nas], homeRoot: null },
+          { resources: [nas], homeRoot: null, serviceUser },
           {
             "POST /api/v1/admin/resources/checks": () => json(200, { outcome: "connected", folderCount: 1 }),
             [`PATCH /api/v1/admin/resources/${nas.id}`]: () => json(200, { ...nas, share: "photos" }),
@@ -835,7 +851,7 @@ describe("resources", () => {
     it("asks for the password again when the server changes", async () => {
       const fetchMock = stubApi(
         handlers(
-          { resources: [nas], homeRoot: null },
+          { resources: [nas], homeRoot: null, serviceUser },
           { [`PATCH /api/v1/admin/resources/${nas.id}`]: () => json(200, { ...nas, host: "nas2.local" }) },
         ),
       );
@@ -859,6 +875,169 @@ describe("resources", () => {
       expect(requestsTo(fetchMock, `PATCH /api/v1/admin/resources/${nas.id}`).map((request) => request.body)).toEqual([
         { kind: "smb", host: "nas2.local", password: "secret" },
       ]);
+    });
+  });
+
+  describe("NFS shares", () => {
+    const vault: Resource = {
+      id: "5d0c5f8e-2b8a-4c47-9d1e-6a8f0b1c2d06",
+      kind: "nfs",
+      name: "Vault",
+      host: "vault.local",
+      exportPath: "/volume1/media",
+      subfolder: "family",
+      protocol: "4.2",
+      encrypt: true,
+      state: "available",
+      unavailableReason: null,
+      isHomeRoot: false,
+      createdAt: "2026-11-23T10:00:00.000Z",
+    };
+
+    const plain: Resource = {
+      ...vault,
+      id: "5d0c5f8e-2b8a-4c47-9d1e-6a8f0b1c2d07",
+      name: "Plain",
+      host: "fd00::20",
+      exportPath: "/",
+      subfolder: "photos",
+      encrypt: false,
+      state: "unavailable",
+      unavailableReason: "access-denied",
+    };
+
+    it("lists a share by its address, with the warning when its traffic isn't encrypted", async () => {
+      stubApi(handlers({ resources: [vault, plain], homeRoot: null, serviceUser }));
+      await openPage();
+      await screen.findByRole("table", { name: "Resources" });
+
+      const vaultRow = rowOf("Vault");
+      expect(within(vaultRow).getByText("vault.local:/volume1/media/family")).toBeDefined();
+      expect(within(vaultRow).queryByText(warning)).toBeNull();
+      const plainRow = rowOf("Plain");
+      expect(within(plainRow).getByText("[fd00::20]:/photos")).toBeDefined();
+      expect(within(plainRow).getByText(warning)).toBeDefined();
+      expect(within(plainRow).getByText("Access denied")).toBeDefined();
+    });
+
+    it("adds a share with encryption off by default, saying who the server must let write", async () => {
+      const fetchMock = stubApi(
+        handlers({ resources: [], homeRoot: null, serviceUser }, { "POST /api/v1/admin/resources": () => json(201, vault) }),
+      );
+      await openPage();
+      const drawer = await addResource("NFS share");
+
+      expect(await within(drawer).findByText(/Let user ID 995 and group ID 993 write to the exported folder/)).toBeDefined();
+      expect(within(drawer).getByRole<HTMLInputElement>("switch", { name: /Encrypt traffic \(TLS\)/ }).checked).toBe(false);
+      expect(within(drawer).getByText(warning)).toBeDefined();
+      expect(within(drawer).getByRole<HTMLSelectElement>("combobox", { name: "Protocol" }).value).toBe("4.2");
+      expect(within(drawer).queryByLabelText("Password")).toBeNull();
+
+      fillInNfsShare(drawer);
+      type(drawer, "Folder in share", "/family/");
+      fireEvent.click(within(drawer).getByRole("button", { name: "Add share" }));
+
+      expect(await screen.findByText("Share added")).toBeDefined();
+      expect(requestsTo(fetchMock, "POST /api/v1/admin/resources").map((request) => request.body)).toEqual([
+        {
+          kind: "nfs",
+          name: "Vault",
+          host: "vault.local",
+          exportPath: "/volume1/media",
+          subfolder: "family",
+          protocol: "4.2",
+          encrypt: false,
+        },
+      ]);
+    });
+
+    it("tests the connection and says what it found, in words", async () => {
+      const fetchMock = stubApi(
+        handlers(
+          { resources: [], homeRoot: null, serviceUser },
+          { "POST /api/v1/admin/resources/checks": () => json(200, { outcome: "connected", folderCount: 5 }) },
+        ),
+      );
+      await openPage();
+      const drawer = await addResource("NFS share");
+      fireEvent.click(await within(drawer).findByRole("button", { name: "Test connection" }));
+      expect(within(drawer).getByText("Enter the exported path.")).toBeDefined();
+      expect(requestsTo(fetchMock, "POST /api/v1/admin/resources/checks")).toHaveLength(0);
+
+      fillInNfsShare(drawer);
+      fireEvent.click(within(drawer).getByRole("button", { name: "Test connection" }));
+
+      expect(await within(drawer).findByText("Connected, 5 folders found")).toBeDefined();
+      expect(requestsTo(fetchMock, "POST /api/v1/admin/resources/checks").map((request) => request.body)).toEqual([
+        { kind: "nfs", host: "vault.local", exportPath: "/volume1/media", subfolder: "", protocol: "4.2", encrypt: false },
+      ]);
+    });
+
+    it.each([
+      ["access-denied", false, /check that the export allows its address\.$/],
+      ["access-denied", true, /certificate may also not be trusted by this server, or not match its name/],
+      ["share-not-writable", false, /let user ID 995 and group ID 993 write/],
+      ["client-missing", false, /The NFS client isn't installed on this server\. Run the install script again/],
+      ["no-share", false, /has no such export or folder/],
+      ["not-supported", false, /doesn't support this NFS version\. /],
+      ["not-supported", true, /doesn't support this NFS version or TLS/],
+    ])("words the failure %s, with encryption %s", async (reason, encrypt, message) => {
+      stubApi(
+        handlers(
+          { resources: [], homeRoot: null, serviceUser },
+          { "POST /api/v1/admin/resources/checks": () => json(200, { outcome: "failed", reason }) },
+        ),
+      );
+      await openPage();
+      const drawer = await addResource("NFS share");
+      await within(drawer).findByLabelText("Server");
+      fillInNfsShare(drawer);
+      if (encrypt) fireEvent.click(within(drawer).getByRole("switch", { name: /Encrypt traffic/ }));
+      fireEvent.click(within(drawer).getByRole("button", { name: "Test connection" }));
+
+      expect(await within(drawer).findByText(message)).toBeDefined();
+    });
+
+    it("edits a share: only the changed fields", async () => {
+      const fetchMock = stubApi(
+        handlers(
+          { resources: [vault], homeRoot: null, serviceUser },
+          { [`PATCH /api/v1/admin/resources/${vault.id}`]: () => json(200, { ...vault, protocol: "4.1" }) },
+        ),
+      );
+      await openPage();
+      await screen.findByRole("table", { name: "Resources" });
+      fireEvent.click(screen.getByRole("button", { name: "Actions for Vault" }));
+      fireEvent.click(screen.getByRole("menuitem", { name: "Edit" }));
+      const drawer = await screen.findByRole("dialog", { name: "Edit resource" });
+
+      expect(within(drawer).getByLabelText<HTMLInputElement>("Exported path").value).toBe("/volume1/media");
+      expect(within(drawer).getByRole<HTMLInputElement>("switch", { name: /Encrypt traffic/ }).checked).toBe(true);
+      fireEvent.change(within(drawer).getByRole("combobox", { name: "Protocol" }), { target: { value: "4.1" } });
+      fireEvent.click(within(drawer).getByRole("button", { name: "Save changes" }));
+
+      expect(await screen.findByText("Resource saved")).toBeDefined();
+      expect(requestsTo(fetchMock, `PATCH /api/v1/admin/resources/${vault.id}`).map((request) => request.body)).toEqual([
+        { kind: "nfs", protocol: "4.1" },
+      ]);
+    });
+
+    it("says before removing a share that nothing on it is deleted", async () => {
+      stubApi(
+        handlers(
+          { resources: [vault], homeRoot: null, serviceUser },
+          { [`DELETE /api/v1/admin/resources/${vault.id}`]: () => noContent() },
+        ),
+      );
+      await openPage();
+      await screen.findByRole("table", { name: "Resources" });
+      fireEvent.click(screen.getByRole("button", { name: "Actions for Vault" }));
+      fireEvent.click(screen.getByRole("menuitem", { name: "Remove" }));
+      const dialog = await screen.findByRole("dialog", { name: "Remove Vault?" });
+      expect(within(dialog).getByText(/Nothing on the share is deleted/)).toBeDefined();
+      fireEvent.click(within(dialog).getByRole("button", { name: "Remove resource" }));
+
+      expect(await screen.findByText("Its folders and files stay on the share.")).toBeDefined();
     });
   });
 });

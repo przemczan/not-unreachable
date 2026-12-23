@@ -151,11 +151,13 @@ export const auditDetailsSchemas = {
   /** Which fields changed, never their values (an SMB password above all). */
   "resource.changed": z.strictObject({
     fields: z
-      .array(z.enum(["name", "localPath", "host", "share", "subfolder", "username", "password", "domain", "protocol", "encrypt"]))
+      .array(
+        z.enum(["name", "localPath", "host", "share", "exportPath", "subfolder", "username", "password", "domain", "protocol", "encrypt"]),
+      )
       .min(1),
   }),
   "resource.removed": z.strictObject({ kind: z.enum(resourceKinds), name: z.string() }),
-  /** An SMB share's mount failed: at startup, on a retry, or saving it; the actor is the system or the admin. */
+  /** A share's mount failed: at startup or on a retry, or its server stopped answering; the actor is the system. */
   "resource.mount-failed": z.strictObject({ reason: z.enum(shareFailures) }),
   /**
    * A folder the admin allowed from the admin interface, or tried to: `path` as typed, `realPath`

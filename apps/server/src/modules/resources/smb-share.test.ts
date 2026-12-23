@@ -200,7 +200,7 @@ describe("SMB shares in the resources service", () => {
           fixRoot: async () => ({ ok: false, reason: "not-writable" }),
         },
       });
-      expect(await shareRefusal(failing.add(share(), actor))).toBe("mount-failed");
+      expect(await shareRefusal(failing.add(share(), actor))).toBe("share-not-writable");
       expect(runner.active.size).toBe(0);
       expect(service.list().resources).toEqual([]);
     });

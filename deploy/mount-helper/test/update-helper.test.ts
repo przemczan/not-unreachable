@@ -3,7 +3,7 @@ import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { updateStatusFileSchema } from "@not-unreachable/contracts";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 // oxlint-disable-next-line no-restricted-imports -- the checks are one file, not a module with an index.ts.
 import { signingKeyId, tarballName } from "../src/release-verify.mts";
 // oxlint-disable-next-line no-restricted-imports -- the helper is one file, not a module with an index.ts.
@@ -17,6 +17,7 @@ import {
   type RunProgram,
   type UpdateHelperDependencies,
 } from "../src/update-helper.mts";
+import { installRelease, type InstalledRelease } from "./installed-release.ts";
 import { releaseEntries, tarGz, type TarEntry } from "./tar-builder.ts";
 
 const uid = process.getuid?.() ?? 0;
@@ -37,6 +38,7 @@ interface Call {
   readonly options: RunOptions;
 }
 
+let installedRelease: InstalledRelease;
 let root: string;
 let calls: Call[];
 let errors: string[];
@@ -167,6 +169,12 @@ const stagedInstaller = (): string => join(workDir(), REQUEST_ID, "staged", top(
 const apply = (): Promise<number> => runUpdateHelper(["apply"], dependencies);
 const programs = (): string[] => calls.map((call) => [call.file, ...call.args].join(" "));
 
+beforeAll(() => {
+  installedRelease = installRelease(FROM);
+}, 20_000);
+
+afterAll(() => installedRelease.remove());
+
 beforeEach(async () => {
   root = await realpath(await mkdtemp(join(tmpdir(), "update-helper-")));
   await mkdir(requestDir(), { mode: 0o700 });
@@ -175,13 +183,9 @@ beforeEach(async () => {
   await mkdir(join(dataDir(), "db"), { recursive: true });
   await mkdir(backups());
   await writeFile(database(), "the database");
-  const release = join(releaseDir(), FROM);
-  await mkdir(join(release, "installer"), { recursive: true });
-  await writeFile(join(release, "installer", "install.sh"), "#!/usr/bin/env bash\n");
-  await writeFile(join(release, "VERSION"), `${FROM}\n`);
-  await mkdir(join(release, "release-signing-keys"));
-  await writeFile(join(release, "release-signing-keys", `${KEY_ID}.pem`), publicKey.export({ format: "pem", type: "spki" }));
-  await symlink(FROM, join(releaseDir(), "current"));
+  await installedRelease.copyTo(releaseDir());
+  const trustedKeys = join(releaseDir(), FROM, "release-signing-keys");
+  await writeFile(join(trustedKeys, `${KEY_ID}.pem`), publicKey.export({ format: "pem", type: "spki" }));
   await writeConfig(config());
   await writeRequest();
   await spoolRelease();
@@ -532,6 +536,14 @@ describe("verify", () => {
   it("needs the installer when current kept none", async () => {
     await rm(join(releaseDir(), FROM, "installer"), { recursive: true });
     await expectRefused(UPDATE_EXIT_CODES.needsInstaller, "needs-installer");
+  });
+
+  it("fails without a status when current doesn't link to a release version's folder", async () => {
+    await rm(join(releaseDir(), "current"));
+    await symlink("latest", join(releaseDir(), "current"));
+    expect(await verify()).toBe(UPDATE_EXIT_CODES.internal);
+    expect(await exists(join(stateDir(), "status.json"))).toBe(false);
+    expect(await readdir(workDir())).toEqual([]);
   });
 
   it("refuses an unsafe archive, even signed", async () => {

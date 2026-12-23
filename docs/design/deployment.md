@@ -762,11 +762,12 @@ anyway.
      `SHA256SUMS` naming `not-unreachable-<requested version>-linux-<own
      arch>.tar.gz` (`checksum-mismatch`); then that the tarball's own
      `VERSION` and `ARCH` equal that version and architecture
-     (`version-mismatch`), and that the version is newer than `current` by
-     SemVer 2.0 precedence: an older or the same version is refused
-     (`not-newer`), so neither a downgrade nor a replay of a signed release
-     gets in. It also refuses when `current` has no `installer/` folder
-     (`needs-installer`), as nothing could roll it back.
+     (`version-mismatch`), and that the version is newer than the one in use
+     (the name of the folder `current` links to) by SemVer 2.0 precedence:
+     an older or the same version is refused (`not-newer`), so neither a
+     downgrade nor a replay of a signed release gets in. It also refuses when
+     `current` has no `installer/` folder (`needs-installer`), as nothing
+     could roll it back.
   5. **The archive.** The helper reads the tar itself (`release-archive.mjs`:
      gzip, then ustar and pax headers only, so `build-tarball.sh` writes
      `--format=pax`; no `tar` binary). A first pass

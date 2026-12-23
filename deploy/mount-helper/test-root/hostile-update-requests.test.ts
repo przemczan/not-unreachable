@@ -4,11 +4,13 @@ import { chmod, chown, link, mkdir, mkdtemp, readdir, readFile, realpath, rm, st
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 // oxlint-disable-next-line no-restricted-imports -- the checks are one file, not a module with an index.ts.
 import { signingKeyId, tarballName } from "../src/release-verify.mts";
 // oxlint-disable-next-line no-restricted-imports -- the helper is one file, not a module with an index.ts.
 import { runUpdateHelper, UPDATE_EXIT_CODES, type RunProgram, type UpdateHelperDependencies } from "../src/update-helper.mts";
+// oxlint-disable-next-line no-restricted-imports -- the installed release is shared with the unit tests.
+import { installRelease, type InstalledRelease } from "../test/installed-release.ts";
 // oxlint-disable-next-line no-restricted-imports -- the test archive builder is shared with the unit tests.
 import { releaseEntries, tarGz } from "../test/tar-builder.ts";
 
@@ -26,6 +28,7 @@ const TARBALL = tarballName(TO, "x64");
 const { publicKey, privateKey } = generateKeyPairSync("ed25519");
 const KEY_ID = signingKeyId(publicKey);
 
+let installedRelease: InstalledRelease;
 let root: string;
 let programs: string[];
 let dependencies: UpdateHelperDependencies;
@@ -46,6 +49,12 @@ async function writeOwned(path: string, content: string | Buffer, { uid = SERVIC
   await chmod(path, mode);
 }
 
+beforeAll(() => {
+  installedRelease = installRelease(FROM);
+}, 20_000);
+
+afterAll(() => installedRelease.remove());
+
 beforeEach(async () => {
   root = await realpath(await mkdtemp(join(tmpdir(), "update-helper-root-")));
   await chmod(root, 0o755);
@@ -56,12 +65,9 @@ beforeEach(async () => {
   await mkdir(spool(), { mode: 0o700 });
   await chown(spool(), SERVICE.uid, SERVICE.gid);
   await mkdir(join(root, "state"), { mode: 0o755 });
-  const release = join(root, "opt", FROM);
-  await mkdir(join(release, "installer"), { recursive: true });
-  await mkdir(join(release, "release-signing-keys"));
-  await writeFile(join(release, "VERSION"), `${FROM}\n`);
-  await writeFile(join(release, "release-signing-keys", `${KEY_ID}.pem`), publicKey.export({ format: "pem", type: "spki" }));
-  await symlink(FROM, join(root, "opt", "current"));
+  await installedRelease.copyTo(join(root, "opt"));
+  const trustedKeys = join(root, "opt", FROM, "release-signing-keys");
+  await writeFile(join(trustedKeys, `${KEY_ID}.pem`), publicKey.export({ format: "pem", type: "spki" }));
   const config = join(root, "config.env");
   await writeFile(config, `UPDATE_FROM_UI=true\nDATA_DIR=${join(root, "data")}\n`);
   await chown(config, 0, SERVICE.gid);

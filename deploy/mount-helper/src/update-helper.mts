@@ -20,7 +20,7 @@
 import { spawn } from "node:child_process";
 import { createHash, type Hash } from "node:crypto";
 import { constants } from "node:fs";
-import { lstat, mkdir, open, readdir, readFile, rename, rm, statfs, type FileHandle } from "node:fs/promises";
+import { lstat, mkdir, open, readdir, readFile, readlink, rename, rm, statfs, type FileHandle } from "node:fs/promises";
 import { BlockList, isIP } from "node:net";
 import { isAbsolute, join } from "node:path";
 import { SERVICE_UNIT } from "./folder-access.mts";
@@ -463,10 +463,10 @@ function ownArchitecture(dependencies: UpdateHelperDependencies): ReleaseArchite
   return arch;
 }
 
-/** The version `current` points to, from its `VERSION`. */
+/** The version in use: the name of the release folder `current` links to, which install.sh writes. */
 async function currentVersion(dependencies: UpdateHelperDependencies): Promise<string> {
-  const version = (await readFile(join(dependencies.releaseDir, "current", "VERSION"), "utf8")).replace(/\n$/u, "");
-  if (!isReleaseVersion(version)) throw new Failure(UPDATE_EXIT_CODES.internal, "current's VERSION is not a release version");
+  const version = await readlink(join(dependencies.releaseDir, "current"));
+  if (!isReleaseVersion(version)) throw new Failure(UPDATE_EXIT_CODES.internal, "current doesn't link to a release version's folder");
   return version;
 }
 

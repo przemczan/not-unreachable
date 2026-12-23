@@ -4,8 +4,11 @@
     "rootDir": ".",
     "outDir": ".tsbuild",
     "emitDeclarationOnly": true,
+    // The tests import the install tests' support, which a rewritten import can't reach; only the build emits code.
+    "rewriteRelativeImportExtensions": false,
+    "allowImportingTsExtensions": true,
     "tsBuildInfoFile": ".tsbuild/tsconfig.tsbuildinfo"
   },
   "include": ["src", "test", "test-root", "*.ts"],
-  "references": [{ "path": "../../packages/contracts" }]
+  "references": [{ "path": "../../packages/contracts" }, { "path": "../install" }]
 }

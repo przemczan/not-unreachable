@@ -531,6 +531,11 @@ install a newer release from **Settings → Updates**.
 above or by hand: the release before it has no update helper, and the one-line
 installer refuses a release without a signature.
 
+**Releases 1.4.0 and earlier can't update from Settings**: their update helper
+refuses every update, and nothing on the server changes. Upgrade such a server
+once with the command above or by hand; from then on, updating from Settings
+works.
+
 To roll back to the previous release, stop the service, put the
 pre-migration backup back if the upgrade migrated the database, and run the
 previous release's own installer, which puts its system files back, switches
@@ -560,6 +565,9 @@ systemctl start not-unreachable`.
 notes, and the commands to install it over SSH. You can let the admin install
 a newer release from there instead. It is off by default, and an upgrade never
 turns it on.
+
+It doesn't work on releases 1.4.0 and earlier: upgrade those once over SSH
+first, as in [Upgrade and rollback](#upgrade-and-rollback).
 
 Turn it on or off on the server:
 

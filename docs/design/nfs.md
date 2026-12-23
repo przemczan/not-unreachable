@@ -141,7 +141,10 @@ This holds for SMB shares too.
   When a share doesn't answer, it is checked again as at startup, and becomes
   `unavailable` with the reason `unreachable`.
 - Until the job notices, a request for a file on that share fails with a 500 once
-  the mount gives up.
+  the mount gives up. One that opens a file while an NFSv4 client is renewing its
+  expired lease waits until the server is back instead: `soft` doesn't bound that
+  wait. So the check of a mount that is still there calls `statfs` first, and
+  opens nothing on a server that doesn't answer it.
 - The mount is kept, so the kernel can reconnect it. The automatic retries of
   [smb.md](smb.md#after-a-reboot-or-a-lost-connection) make the resource available
   again once the server answers.

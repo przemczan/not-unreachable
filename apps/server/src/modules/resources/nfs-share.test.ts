@@ -201,8 +201,10 @@ describe("NFS shares in the resources service", () => {
     await service.checkReachable();
     expect(runner.calls).toEqual([]);
 
+    // A missing folder stands in for a server that doesn't answer statfs. Nothing may be opened on
+    // it then: on NFS that waits until the server is back.
     rmSync(mountPoint, { recursive: true });
-    fix = lostServer;
+    fix = () => new Promise<never>(() => undefined);
     await service.checkReachable();
     expect(service.get(resource.id)).toMatchObject({ state: "unavailable", unavailableReason: "unreachable" });
     expect(() => service.rootFor(resource.id)).toThrow(ResourceUnavailableError);

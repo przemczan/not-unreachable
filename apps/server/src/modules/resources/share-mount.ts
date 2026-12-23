@@ -125,9 +125,11 @@ export function createShareMounts(fileSystem: ShareFileSystem, dependencies: Sha
   const remount = async (row: ResourceRow, stored: () => MountRequest): Promise<Mounted> => {
     if (await runner.isActive(row.id)) {
       if (await isMounted(mountPointOf(row.id), fileSystem, dependencies.mountInfoPath)) {
-        const fixed = await fix(row.id);
         // A lost server's mount stays: the kernel reconnects it once the server is back, while
-        // unmounting it now could fail on the files still open in it.
+        // unmounting it now could fail on the files still open in it. It is asked first, since
+        // opening a file on a lost NFS server waits until it is back, `soft` or not (nfs.md).
+        if (!(await mountAnswers(mountPointOf(row.id)))) return { ok: false, reason: "unreachable" };
+        const fixed = await fix(row.id);
         if (fixed.ok || fixed.reason === "unreachable") return fixed;
       }
       // Starting an active unit does nothing, so it has to stop first.

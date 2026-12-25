@@ -59,7 +59,7 @@ describe("Logo", () => {
     expect(square.className).toContain("bg-surface-sunken");
     expect(square.className).toContain("rounded-control");
     expect(root.style.getPropertyValue("--nu-logo-size")).toBe("32px");
-    expect(Number.parseFloat(root.style.getPropertyValue("--nu-logo-gap"))).toBeCloseTo(11.77);
+    expect(Number.parseFloat(root.style.getPropertyValue("--nu-logo-gap"))).toBeCloseTo(5.89);
     expect(screen.getByRole("img").style.getPropertyValue("--nu-wordmark-size")).toBe("32px");
   });
 

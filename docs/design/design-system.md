@@ -270,8 +270,8 @@ deliberately not just `notnull`, which would hit Drizzle's `.notNull()`.
   - `logo-mark.svg`, `logo-mark-dark.svg` and `logo-mark-mono.svg`
     (`currentColor`).
   - `logo-lockup.svg` and `logo-lockup-dark.svg`, for use outside the app. The
-    same proportions as `<Logo />`: 244.94 wide to the mark's 32, the name
-    11.77 from the mark.
+    same proportions as `<Logo />`: 239.06 wide to the mark's 32, the name
+    5.89 from the mark.
   - `favicon.svg`, a bolder cut (4-unit stroke) that keeps the three stems
     apart at 16px. It switches its square to the dark theme's colour through
     `prefers-color-scheme`.

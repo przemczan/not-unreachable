@@ -14,6 +14,17 @@ describe("Topbar", () => {
     expect(screen.getByRole("button", { name: "Me" }).parentElement).toBe(bar.children[2]);
   });
 
+  it("has the navigation after the left slot, and grows by a row for it on a phone", () => {
+    render(<Topbar left={<span>Left</span>} navigation={<nav>Links</nav>} right={<button type="button">Me</button>} />);
+    const bar = screen.getByRole("banner");
+    const navigation = screen.getByRole("navigation").parentElement;
+
+    expect(bar.children[1]).toBe(navigation);
+    expect(bar.classList).toContain("max-md:flex-wrap");
+    expect(navigation?.classList).toContain("max-md:w-full");
+    expect(navigation?.classList).toContain("max-md:order-last");
+  });
+
   it("leaves out the centre slot without center, and scrolls when not sticky", () => {
     render(<Topbar left="Left" sticky={false} className="px-4" />);
     const bar = screen.getByRole("banner");

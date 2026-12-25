@@ -60,7 +60,7 @@ export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElemen
   /** @defaultValue false */
   disabled?: boolean;
   /**
-   * Stretches the button to the width of its container.
+   * Stretches the button to the width of its container; a label too long for it is cut with an ellipsis.
    * @defaultValue false
    */
   fullWidth?: boolean;
@@ -98,7 +98,7 @@ export function Button({
     >
       {loading ? <Icon name="loader-circle" size={size === "lg" ? 16 : 14} className="animate-spin" /> : iconLeft}
       {/* lg is 14px medium: type-body sets the size, the weight goes on the label (a type-* font shorthand would override it). */}
-      {children != null && <span className={size === "lg" ? "font-medium" : undefined}>{children}</span>}
+      {children != null && <span className={cn(size === "lg" && "font-medium", fullWidth && "truncate")}>{children}</span>}
       {iconRight}
     </button>
   );
@@ -145,7 +145,7 @@ export interface ButtonLinkProps extends Omit<React.AnchorHTMLAttributes<HTMLAnc
   /** Shown before the label, usually `<Icon size={14} />`. */
   iconLeft?: React.ReactNode;
   /**
-   * Stretches the link to the width of its container.
+   * Stretches the link to the width of its container; a label too long for it is cut with an ellipsis.
    * @defaultValue false
    */
   fullWidth?: boolean;
@@ -172,7 +172,7 @@ export function ButtonLink({
   return (
     <a className={cn(buttonLinkVariants({ variant, size, fullWidth }), className)} {...rest}>
       {iconLeft}
-      {children != null && <span className={size === "lg" ? "font-medium" : undefined}>{children}</span>}
+      {children != null && <span className={cn(size === "lg" && "font-medium", fullWidth && "truncate")}>{children}</span>}
     </a>
   );
 }

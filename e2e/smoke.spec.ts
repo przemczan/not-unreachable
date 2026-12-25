@@ -47,7 +47,7 @@ type Layout = "auth" | "admin" | "user";
 async function expectLayout(page: Page, layout: Layout, heading: string): Promise<void> {
   await expect(page.getByRole("heading", { level: 1, name: heading })).toBeVisible();
   await expect(page.getByRole("main")).toHaveCount(1);
-  await expect(page.getByText("NotUnreachable", { exact: true })).toBeVisible();
+  await expect(page.getByRole("img", { name: "NotUnreachable", exact: true })).toBeVisible();
   const nav = page.getByRole("navigation", { name: "Main" });
   const bannerNav = page.getByRole("banner").getByRole("navigation", { name: "Main" });
   switch (layout) {

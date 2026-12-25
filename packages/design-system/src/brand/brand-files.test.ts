@@ -3,6 +3,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { faviconCut, markCut } from "./mark.ts";
+import { LOCKUP_HEIGHT, LOCKUP_WIDTH, nameOutline } from "./name-outline.ts";
 
 // A path, not a URL: under jsdom the global URL is jsdom's, which node:fs doesn't take.
 const brand = dirname(fileURLToPath(import.meta.url));
@@ -69,11 +70,17 @@ describe("brand files", () => {
     expect(read("favicon.svg")).toContain("@media (prefers-color-scheme: dark)");
   });
 
-  it.each(["logo-lockup.svg", "logo-lockup-dark.svg"])("%s has the name outlined, with no text", (file) => {
+  it.each(["logo-lockup.svg", "logo-lockup-dark.svg"])('%s draws the name from name-outline.ts, "not" in the mark\'s colour', (file) => {
     const document = parse(file);
+    const [route, not, unreachable, ...others] = document.querySelectorAll("path");
 
+    expect(document.documentElement.getAttribute("viewBox")).toBe(`0 0 ${LOCKUP_WIDTH} ${LOCKUP_HEIGHT}`);
     expect(document.getElementsByTagName("text")).toHaveLength(0);
-    expect(document.querySelectorAll("path")).toHaveLength(2);
+    expect(others).toHaveLength(0);
+    expect(not?.getAttribute("d")).toBe(nameOutline.not);
+    expect(unreachable?.getAttribute("d")).toBe(nameOutline.unreachable);
+    expect(not?.getAttribute("fill")).toBe(route?.getAttribute("stroke"));
+    expect(unreachable?.getAttribute("fill")).not.toBe(not?.getAttribute("fill"));
   });
 
   it.each([

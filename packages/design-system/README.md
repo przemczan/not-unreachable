@@ -50,7 +50,7 @@ Voice is **a senior engineer talking to a peer**, but in an app most copy is lab
 
 - **Colour vibe:** neutral, quiet, high-contrast. ~90% gray/white surfaces, ink text, colour only where it carries meaning (status, data, focus). **Ember `#F23D0F`** is the accent: focus ring, active nav icon, active tab underline, checked controls, selected-row tint, the notification dot. Never for large fills or body text. The one ember-filled moment, the sign-in button, uses `--accent-fill` (ember-600), so its white label reads at 5.3:1. Flare orange is a chart colour only.
 - **Status colours:** green success, amber warning, crimson danger, blue info, gray neutral, each with `-subtle` (fill), `-border`, solid, and `-fg` (text, ≥4.5:1 on subtle). Crimson (`#C8102E`) is deliberately cooler and darker than Ember so errors never read as the accent.
-- **Type:** Geist for everything, Geist Mono for IDs, codes, timestamps, keyboard hints and 11px uppercase overlines (sidebar section labels). Page title 24/600, section 16/600, card title 14/600, body 14/400, dense UI 13. Tight tracking (−1.5%) only on titles, metrics and the wordmark. **Tabular numerals** on every number that aligns.
+- **Type:** Geist for everything, Geist Mono for IDs, codes, timestamps, keyboard hints and 11px uppercase overlines (sidebar section labels). Page title 24/600, section 16/600, card title 14/600, body 14/400, dense UI 13. Tight tracking (−1.5%) only on titles and metrics. **Tabular numerals** on every number that aligns.
 - **Spacing:** 4px base. Inside controls 6–12px, between controls 8px, between cards 16px, page padding 24px, card padding 20px. Comfortable density: 32px controls, 44px rows (36 compact / 52 relaxed).
 - **Backgrounds:** flat. Page `--bg` (gray-50), cards white. No gradients, textures, illustrations or imagery in product chrome. The only gradient is the skeleton shimmer.
 - **Borders:** 1px hairlines do the structural work: cards, table rows (`--border-subtle`), header dividers. Inputs use `--border-control` (3:1 against the surface) + shadow-1; secondary buttons use `--border-strong`.
@@ -77,10 +77,16 @@ Voice is **a senior engineer talking to a peer**, but in an app most copy is lab
 
 ## LOGO
 
-`src/brand/` holds the brand: `<Logo />` (mark + wordmark) in the sidebar header and on the sign-in screen,
+`src/brand/` holds the brand: `<Logo />` (mark + wordmark) in the sidebar header, the top bar and on the sign-in screen,
 `<Logo variant="mark" />` when the sidebar is collapsed, `<Wordmark />` for the name alone. Screens show the
-brand only through these, so a new logo changes `src/brand/` and nothing else. The current mark is a
-**placeholder** (see `src/brand/NOTICE.md`).
+brand only through these, so a new logo changes `src/brand/` and nothing else. The mark is the
+"nu" route in the accent colour on a sunken rounded square. The wordmark is a lowercase "notunreachable",
+"not" in the accent colour and the rest in the text colour, drawn as outlines of Darker Grotesque Medium
+(licence in `src/brand/NOTICE.md`), so no logo font is loaded. Only the drawn logo is lowercase: in copy the
+name is "NotUnreachable".
+
+`src/brand/mark.ts` and `src/brand/name-outline.ts` hold the drawings. `pnpm brand-icons` writes the static
+files from them: the mark and the mark-and-name lockup, each for light and dark, the favicon and the app icons.
 
 ---
 
@@ -92,7 +98,7 @@ brand only through these, so a new logo changes `src/brand/` and nothing else. T
 - `src/fonts/`: Geist and Geist Mono (variable woff2), SIL OFL (`OFL.txt`).
 - `src/components/`: one folder per component, `<Name>.tsx` with its props and usage as TSDoc, `<Name>.test.tsx`, `index.ts`.
 - `src/layouts/`: AuthLayout, AppShell, PublicLayout.
-- `src/brand/`: Logo, Wordmark, the mark and the favicons.
+- `src/brand/`: Logo, Wordmark, the drawings of the mark and the name, the lockups, the favicon and the app icons.
 - `lint/`: the adherence rules and the `nu-design-system` lint plugin.
 - `scripts/`: the token generator and the brand icon renderer.
 
@@ -311,11 +317,11 @@ never styled ad hoc in a screen.
 
 ### Font weights
 
-| Token               | Value (light / dark) | Usage                             | In Tailwind              |
-| ------------------- | -------------------- | --------------------------------- | ------------------------ |
-| `--weight-regular`  | `400`                | Body text.                        | `--font-weight-normal`   |
-| `--weight-medium`   | `500`                | Labels, buttons, overlines.       | `--font-weight-medium`   |
-| `--weight-semibold` | `600`                | Titles, metrics and the wordmark. | `--font-weight-semibold` |
+| Token               | Value (light / dark) | Usage                       | In Tailwind              |
+| ------------------- | -------------------- | --------------------------- | ------------------------ |
+| `--weight-regular`  | `400`                | Body text.                  | `--font-weight-normal`   |
+| `--weight-medium`   | `500`                | Labels, buttons, overlines. | `--font-weight-medium`   |
+| `--weight-semibold` | `600`                | Titles and metrics.         | `--font-weight-semibold` |
 
 ### Font sizes
 
@@ -342,11 +348,11 @@ never styled ad hoc in a screen.
 
 ### Letter spacing
 
-| Token               | Value (light / dark) | Usage                                  | In Tailwind         |
-| ------------------- | -------------------- | -------------------------------------- | ------------------- |
-| `--tracking-tight`  | `-0.015em`           | Titles, metrics and the wordmark only. | `--tracking-tight`  |
-| `--tracking-normal` | `0`                  | Everything else.                       | `--tracking-normal` |
-| `--tracking-caps`   | `0.06em`             | Uppercase overlines.                   | `--tracking-caps`   |
+| Token               | Value (light / dark) | Usage                    | In Tailwind         |
+| ------------------- | -------------------- | ------------------------ | ------------------- |
+| `--tracking-tight`  | `-0.015em`           | Titles and metrics only. | `--tracking-tight`  |
+| `--tracking-normal` | `0`                  | Everything else.         | `--tracking-normal` |
+| `--tracking-caps`   | `0.06em`             | Uppercase overlines.     | `--tracking-caps`   |
 
 ### Border width
 

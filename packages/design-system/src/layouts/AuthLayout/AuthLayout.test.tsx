@@ -17,7 +17,7 @@ describe("AuthLayout", () => {
     expect(screen.getByText("Use your account.")).toBeDefined();
     expect(card.contains(screen.getByRole("button", { name: "Continue" }))).toBe(true);
     expect(card.contains(screen.getByText("Every sign-in is logged."))).toBe(false);
-    expect(screen.getByText("NotUnreachable")).toBeDefined();
+    expect(screen.getByRole("img", { name: "NotUnreachable" })).toBeDefined();
   });
 
   it("puts the card on the dialog radius and raised shadow, in a 380px column", () => {

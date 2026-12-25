@@ -5,7 +5,7 @@ import { brandIcons, brandSvgs, renderIcon } from "./render-brand-icons.ts";
 
 const brand = new URL("../src/brand/", import.meta.url);
 
-// The brand's static files are committed; these fail when mark.ts, the tokens or the name change
+// The brand's static files are committed; these fail when mark.ts, name-outline.ts or the tokens change
 // without `pnpm brand-icons` run again.
 describe("render-brand-icons", () => {
   it.each(brandSvgs().map(({ file, contents }) => [file, contents] as const))("generates the committed %s", (file, contents) => {

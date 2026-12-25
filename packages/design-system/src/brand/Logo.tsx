@@ -1,8 +1,12 @@
 import { cn, toCssLength } from "../lib/index.ts";
-import { MARK_VIEW_BOX, markCut } from "./mark.ts";
+import { MARK_SIZE, MARK_VIEW_BOX, markCut } from "./mark.ts";
+import { LOCKUP_HEIGHT, NAME_LEFT } from "./name-outline.ts";
 import { PRODUCT_NAME } from "./product-name.ts";
 import { toneClasses, type BrandTone } from "./tone.ts";
 import { Wordmark } from "./Wordmark.tsx";
+
+/** The space between the mark and the name, as a share of the lockup's height. */
+const GAP_RATIO = (NAME_LEFT - MARK_SIZE) / LOCKUP_HEIGHT;
 
 export interface LogoProps {
   /**
@@ -11,8 +15,8 @@ export interface LogoProps {
    */
   variant?: "horizontal" | "mark";
   /**
-   * `auto` follows the theme (`fg-1` text, accent glyph); `light` / `dark` keep that theme's colours;
-   * `mono-ink` / `mono-white` draw it in one colour.
+   * `auto` follows the theme (accent mark and "not", `fg-1` for the rest of the name);
+   * `light` / `dark` keep that theme's colours; `mono-ink` / `mono-white` draw it in one colour.
    * @defaultValue "auto"
    */
   tone?: BrandTone;
@@ -53,8 +57,8 @@ function Mark({ className, label }: MarkProps) {
 
 /**
  * NotUnreachable's logo: the mark and the Wordmark, or the mark alone. It is the only way screens
- * show the brand. The Wordmark's live text names it; the mark alone is an image named
- * "NotUnreachable".
+ * show the brand. It is announced once, as an image named "NotUnreachable": the Wordmark, or the
+ * mark when it stands alone.
  *
  * @example
  * <Logo />
@@ -65,11 +69,11 @@ export function Logo({ variant = "horizontal", tone = "auto", size = 24, classNa
   return (
     <span
       data-theme={theme}
-      style={{ "--nu-logo-size": toCssLength(size) }}
-      className={cn("inline-flex flex-none items-center gap-2", className)}
+      style={{ "--nu-logo-size": toCssLength(size), "--nu-logo-gap": toCssLength(size * GAP_RATIO) }}
+      className={cn("inline-flex flex-none items-center gap-(--nu-logo-gap)", className)}
     >
       <Mark className={mark} label={variant === "mark" ? PRODUCT_NAME : undefined} />
-      {variant === "horizontal" && <Wordmark tone={tone} size={Math.round(size * 0.75)} />}
+      {variant === "horizontal" && <Wordmark tone={tone} size={size} />}
     </span>
   );
 }

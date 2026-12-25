@@ -31,7 +31,7 @@ export interface AppShellProps {
   onSelect?: (id: string) => void;
   /**
    * `admin` only: shows the Sidebar collapsed to icons. Left out, the shell keeps its own state,
-   * which the Topbar's sidebar toggle changes.
+   * which the Topbar's sidebar toggle changes; it starts collapsed on a phone.
    */
   collapsed?: boolean;
   /** `admin` only: called with the new state when the sidebar toggle is pressed. */
@@ -45,6 +45,14 @@ export interface AppShellProps {
   /** The page: it opens with a PageHeader. */
   children?: React.ReactNode;
   className?: string;
+}
+
+// oxlint-disable-next-line nu-design-system/no-raw-style-values -- a media query can't read a token; this is Tailwind's `max-md`.
+const PHONE_QUERY = "(width < 48rem)";
+
+/** Whether the screen is a phone's, as `max-md:` classes see it; no where `matchMedia` is missing. */
+function isPhone(): boolean {
+  return typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia(PHONE_QUERY).matches;
 }
 
 /** The sun/moon IconButton that switches between the light and dark theme and remembers the choice. */
@@ -83,7 +91,7 @@ function TopbarNav({
             "aria-current": active ? ("page" as const) : undefined,
             onClick: () => onSelect?.(item.id),
             className: cn(
-              "flex h-8 cursor-pointer items-center gap-2 rounded-control border-0 px-2.5 type-label no-underline",
+              "flex h-8 cursor-pointer items-center gap-2 rounded-control border-0 px-2.5 type-label whitespace-nowrap no-underline",
               "transition-colors duration-fast ease-out focus-visible:shadow-focus",
               active
                 ? "bg-sidebar-active text-sidebar-active-fg hover:text-sidebar-active-fg"
@@ -123,8 +131,8 @@ function TopbarNav({
 /**
  * The signed-in app's frame. `admin`: a 240px Sidebar (56px collapsed) and a 56px sticky Topbar with
  * the sidebar toggle, breadcrumbs, the theme switch and the account Menu. `user`: the Topbar alone,
- * with the Logo and the navigation. The content runs to 1440px with the page padding; each page
- * opens with a PageHeader.
+ * with the Logo and the navigation, which moves to a second row on a phone. The content runs to
+ * 1440px with the page padding; each page opens with a PageHeader.
  *
  * @example
  * <AppShell
@@ -150,7 +158,7 @@ export function AppShell({
   children,
   className,
 }: AppShellProps) {
-  const [ownCollapsed, setOwnCollapsed] = useState(false);
+  const [ownCollapsed, setOwnCollapsed] = useState(isPhone);
   const collapsed = controlledCollapsed ?? ownCollapsed;
   const admin = variant === "admin";
 
@@ -177,9 +185,9 @@ export function AppShell({
     return (
       <div className={cn("flex min-h-screen flex-col bg-bg text-fg-1", className)}>
         <Topbar
-          left={
+          left={<Logo size={22} />}
+          navigation={
             <>
-              <Logo size={22} />
               <TopbarNav items={sections.flatMap((section) => section.items)} activeId={activeId} onSelect={onSelect} />
               {breadcrumbs}
             </>

@@ -28,14 +28,14 @@ export interface AuthLayoutProps {
 export function AuthLayout({ title, description, footer, children, className }: AuthLayoutProps) {
   const titleId = useId();
   return (
-    <main className={cn("grid min-h-screen place-items-center bg-bg p-6 text-fg-1", className)}>
+    <main className={cn("grid min-h-screen grid-cols-1 place-items-center bg-bg p-4 text-fg-1 sm:p-6", className)}>
       <div className="flex w-full max-w-95 flex-col gap-6">
         <div className="flex justify-center">
           <Logo size={28} />
         </div>
         <section
           aria-labelledby={title != null ? titleId : undefined}
-          className="flex flex-col gap-4 rounded-dialog border border-solid border-border bg-surface p-7 shadow-raised"
+          className="flex flex-col gap-4 rounded-dialog border border-solid border-border bg-surface p-5 shadow-raised sm:p-7"
         >
           {(title != null || description != null) && (
             <div className="flex flex-col gap-1">

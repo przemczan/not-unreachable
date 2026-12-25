@@ -1,21 +1,20 @@
 /**
  * Writes the brand's static files in src/brand from the mark's drawing (src/brand/mark.ts), the
- * tokens and Geist: the mark in light, dark and one colour, the favicon, the lockups with the name
- * outlined from Geist, for use outside the app, and the PNG icons for the places that take no SVG.
- * The files are committed; run this again whenever the mark, its tokens or the name change.
+ * name's (src/brand/name-outline.ts) and the tokens: the mark in light, dark and one colour, the
+ * favicon, the lockups of mark and name, for use outside the app, and the PNG icons for the places
+ * that take no SVG. The files are committed; run this again whenever a drawing or its tokens change.
  *
  *   node scripts/render-brand-icons.ts
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { Resvg } from "@resvg/resvg-js";
-import { create, type Font, type Path } from "fontkit";
-import { MARK_CORNER_RADIUS, MARK_VIEW_BOX, faviconCut, markCut, type MarkCut } from "../src/brand/mark.ts";
+import { MARK_CORNER_RADIUS, MARK_SIZE, MARK_VIEW_BOX, faviconCut, markCut, type MarkCut } from "../src/brand/mark.ts";
+import { LOCKUP_HEIGHT, LOCKUP_WIDTH, nameOutline } from "../src/brand/name-outline.ts";
 import { PRODUCT_NAME } from "../src/brand/product-name.ts";
 import { loadTokenSource, resolveValue } from "./token-source.ts";
 
 const brand = new URL("../src/brand/", import.meta.url);
-const geist = new URL("../src/fonts/Geist-Variable.woff2", import.meta.url);
 
 type Theme = "light" | "dark";
 
@@ -46,7 +45,7 @@ function colourPaint(colour: string): MarkPaint {
 }
 
 function squareElement(paint: string): string {
-  return `<rect width="32" height="32" rx="${MARK_CORNER_RADIUS}" ${paint} />`;
+  return `<rect width="${MARK_SIZE}" height="${MARK_SIZE}" rx="${MARK_CORNER_RADIUS}" ${paint} />`;
 }
 
 function markElements(cut: MarkCut, paint: MarkPaint): string[] {
@@ -89,64 +88,12 @@ function faviconSvg(light: BrandColours, dark: BrandColours): string {
   ]);
 }
 
-/** The lockup's proportions, as `<Logo />` draws them at its default size: a 24px mark, 8px apart from an 18px name. */
-const WORDMARK_SCALE = 18 / 24;
-const LOCKUP_GAP = 8 / 24;
-/** tracking-tight. */
-const TRACKING_EM = -0.025;
-/** font-semibold. */
-const WORDMARK_WEIGHT = 600;
-
-function loadGeist(): Font {
-  const loaded = create(readFileSync(geist));
-  if ("fonts" in loaded) throw new Error(`${fileURLToPath(geist)} is a font collection; expected one font.`);
-  return loaded.getVariation({ wght: WORDMARK_WEIGHT });
-}
-
-const pathLetters = { moveTo: "M", lineTo: "L", quadraticCurveTo: "Q", bezierCurveTo: "C", closePath: "Z" } as const;
-
-function round(value: number): number {
-  return Math.round(value * 100) / 100;
-}
-
-/** A glyph's outline as path data, its font units placed with `place`. */
-function outlineData(path: Path, place: (x: number, y: number) => [number, number]): string {
-  return path.commands
-    .map(({ command, args }) => {
-      const points: number[] = [];
-      for (let index = 0; index + 1 < args.length; index += 2) points.push(...place(args[index] ?? 0, args[index + 1] ?? 0).map(round));
-      return pathLetters[command] + points.join(" ");
-    })
-    .join("");
-}
-
-/** The name outlined in Geist semibold with tight tracking, its baseline at `baseline`, from `left`. */
-function outlineName(font: Font, size: number, left: number, baseline: number): { data: string; width: number } {
-  const scale = size / font.unitsPerEm;
-  const tracking = TRACKING_EM * font.unitsPerEm;
-  const run = font.layout(PRODUCT_NAME);
-  let pen = 0;
-  const outlines = run.glyphs.map((glyph, index) => {
-    const position = run.positions[index];
-    const originX = pen + (position?.xOffset ?? 0);
-    const originY = position?.yOffset ?? 0;
-    pen += (position?.xAdvance ?? glyph.advanceWidth) + tracking;
-    return outlineData(glyph.path, (x, y) => [left + (originX + x) * scale, baseline - (originY + y) * scale]);
-  });
-  return { data: outlines.join(""), width: (pen - tracking) * scale };
-}
-
-function lockupSvg(font: Font, colours: BrandColours): string {
-  const markSize = 32;
-  const size = markSize * WORDMARK_SCALE;
-  const left = markSize + markSize * LOCKUP_GAP;
-  // As in the browser with line-height 1: the name's ascent-to-descent box is centred on the mark.
-  const baseline = markSize / 2 + ((font.ascent + font.descent) / 2) * (size / font.unitsPerEm);
-  const name = outlineName(font, size, left, baseline);
-  return svgDocument(`0 0 ${round(left + name.width)} ${markSize}`, [
+function lockupSvg(colours: BrandColours): string {
+  return svgDocument(`0 0 ${LOCKUP_WIDTH} ${LOCKUP_HEIGHT}`, [
     squareElement(`fill="${colours.square}"`),
     ...markElements(markCut, colourPaint(colours.accent)),
-    `<path d="${name.data}" fill="${colours.text}" />`,
+    `<path d="${nameOutline.not}" fill="${colours.accent}" />`,
+    `<path d="${nameOutline.unreachable}" fill="${colours.text}" />`,
   ]);
 }
 
@@ -160,14 +107,13 @@ export interface BrandFile {
 export function brandSvgs(): BrandFile[] {
   const light = brandColours("light");
   const dark = brandColours("dark");
-  const font = loadGeist();
   return [
     { file: "logo-mark.svg", contents: markSvg(light) },
     { file: "logo-mark-dark.svg", contents: markSvg(dark) },
     { file: "logo-mark-mono.svg", contents: svgDocument(MARK_VIEW_BOX, markElements(markCut, colourPaint("currentColor"))) },
     { file: "favicon.svg", contents: faviconSvg(light, dark) },
-    { file: "logo-lockup.svg", contents: lockupSvg(font, light) },
-    { file: "logo-lockup-dark.svg", contents: lockupSvg(font, dark) },
+    { file: "logo-lockup.svg", contents: lockupSvg(light) },
+    { file: "logo-lockup-dark.svg", contents: lockupSvg(dark) },
   ];
 }
 

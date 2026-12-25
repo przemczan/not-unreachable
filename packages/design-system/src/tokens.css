@@ -180,7 +180,7 @@
   --focus-ring: 0 0 0 3px rgba(242, 61, 15, 0.3); /* 3px ember ring at 30% on every focusable control, with border-focus. */
   --weight-regular: 400; /* Body text. */
   --weight-medium: 500; /* Labels, buttons, overlines. */
-  --weight-semibold: 600; /* Titles, metrics and the wordmark. */
+  --weight-semibold: 600; /* Titles and metrics. */
   --text-2xs: 11px; /* Overlines, axis labels. */
   --text-xs: 12px; /* Captions, hints. */
   --text-sm: 13px; /* Dense UI, labels, small body. */
@@ -194,7 +194,7 @@
   --leading-tight: 1.15; /* Metrics and single-line titles. */
   --leading-snug: 1.3; /* Labels. */
   --leading-normal: 1.5; /* Body. */
-  --tracking-tight: -0.015em; /* Titles, metrics and the wordmark only. */
+  --tracking-tight: -0.015em; /* Titles and metrics only. */
   --tracking-normal: 0; /* Everything else. */
   --tracking-caps: 0.06em; /* Uppercase overlines. */
   --border-width: 1px; /* Every hairline and control border. */

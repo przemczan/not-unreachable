@@ -1,6 +1,6 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SidebarSection } from "../../components/Sidebar/index.ts";
 import { AppShell } from "./AppShell.tsx";
 import { THEME_STORAGE_KEY } from "./useTheme.ts";
@@ -19,6 +19,10 @@ beforeEach(() => {
   delete document.documentElement.dataset["theme"];
 });
 
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
 describe("AppShell", () => {
   it("admin: a Sidebar beside the Topbar, and the page in main", () => {
     render(
@@ -31,7 +35,7 @@ describe("AppShell", () => {
     const banner = screen.getByRole("banner");
     expect(banner.contains(nav)).toBe(false);
     expect(within(nav).getByRole("link", { name: "Users" }).getAttribute("aria-current")).toBe("page");
-    expect(within(nav).getByText("NotUnreachable")).toBeDefined();
+    expect(within(nav).getByRole("img", { name: "NotUnreachable" })).toBeDefined();
     expect(within(banner).getByText("Crumbs")).toBeDefined();
     expect(banner.className).toContain("h-topbar");
     expect(banner.className).toContain("sticky");
@@ -48,6 +52,17 @@ describe("AppShell", () => {
     expect(nav.className).toContain("w-sidebar-collapsed");
     expect(within(nav).getByRole("img", { name: "NotUnreachable" })).toBeDefined();
     expect(screen.getByRole("button", { name: "Expand sidebar" })).toBeDefined();
+  });
+
+  it("admin: starts with the Sidebar collapsed on a phone, and the toggle opens it", async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(width < 48rem)" }));
+    render(<AppShell variant="admin" sections={sections} />);
+
+    expect(screen.getByRole("navigation", { name: "Main" }).className).toContain("w-sidebar-collapsed");
+    await user.click(screen.getByRole("button", { name: "Expand sidebar" }));
+
+    expect(screen.getByRole("navigation", { name: "Main" }).className).not.toContain("w-sidebar-collapsed");
   });
 
   it("admin: takes the collapsed state from its prop", () => {
@@ -68,7 +83,7 @@ describe("AppShell", () => {
     expect(banner.contains(nav)).toBe(true);
     expect(nav.className).not.toContain("w-sidebar");
     expect(within(nav).getByRole("link", { name: "Files" }).getAttribute("aria-current")).toBe("page");
-    expect(within(banner).getByText("NotUnreachable")).toBeDefined();
+    expect(within(banner).getByRole("img", { name: "NotUnreachable" })).toBeDefined();
     expect(screen.queryByRole("button", { name: /sidebar/ })).toBeNull();
   });
 

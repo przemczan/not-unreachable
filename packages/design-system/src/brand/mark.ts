@@ -11,7 +11,10 @@ export interface MarkCut {
   readonly node: { readonly cx: number; readonly cy: number; readonly r: number };
 }
 
-export const MARK_VIEW_BOX = "0 0 32 32";
+/** The side of the mark's square, in grid units. */
+export const MARK_SIZE = 32;
+
+export const MARK_VIEW_BOX = `0 0 ${MARK_SIZE} ${MARK_SIZE}`;
 
 /** The square's corner radius on the 32-unit grid: radius-control (6px) at 32px. */
 export const MARK_CORNER_RADIUS = 6;

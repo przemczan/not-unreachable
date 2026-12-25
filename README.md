@@ -11,7 +11,7 @@ a home server or a small office's, without handing them to a cloud service. It
 runs as one hardened systemd service behind a TLS reverse proxy (Caddy or
 nginx), on Debian, Ubuntu, Fedora or RHEL, on x86-64 or arm64.
 
-![The admin Dashboard, with counts, recent uploads and recent activity](docs/screenshots/screenshot1.png)
+![The admin Dashboard, with counts, recent uploads and recent activity](docs/screenshots/admin-dashboard-light.png)
 
 ## Buy me a coffee
 

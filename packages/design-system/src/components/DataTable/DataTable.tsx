@@ -152,8 +152,9 @@ export function DataTable<T>({
   highlightRowOnHover = false,
   className,
 }: DataTableProps<T>) {
+  // `relative` keeps the absolutely positioned `sr-only` texts inside the scroll box; without it they widen the page.
   return (
-    <div className={cn("min-w-0 overflow-x-auto", className)}>
+    <div className={cn("relative min-w-0 overflow-x-auto", className)}>
       <table className="w-full border-separate border-spacing-0">
         {caption != null && <caption className="sr-only">{caption}</caption>}
         <thead>

@@ -2,6 +2,7 @@ import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { Logo } from "./Logo.tsx";
 import { markCut } from "./mark.ts";
+import { nameOutline } from "./name-outline.ts";
 import { Wordmark } from "./Wordmark.tsx";
 
 /** The element's first child, which the test expects to be an HTML element. */
@@ -11,21 +12,30 @@ function firstChild(parent: Element | null): HTMLElement {
   return child;
 }
 
-describe("Logo", () => {
-  it("shows the mark and the name as live text", () => {
-    const { container } = render(<Logo />);
+/** The paths of the name's two parts, inside the image named NotUnreachable. */
+function nameParts(): { not: Element; unreachable: Element } {
+  const [not, unreachable] = screen.getByRole("img", { name: "NotUnreachable" }).querySelectorAll("path");
+  if (!not || !unreachable) throw new Error("expected the name's two parts");
+  return { not, unreachable };
+}
 
-    expect(screen.getByText("NotUnreachable")).toBeDefined();
-    expect(container.querySelectorAll("svg")).toHaveLength(1);
-    expect(container.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true");
-    expect(container.querySelector("img")).toBeNull();
+describe("Logo", () => {
+  it("shows the mark and the name, announced once as NotUnreachable", () => {
+    const { container } = render(<Logo />);
+    const [mark, name, ...others] = container.querySelectorAll("svg");
+
+    expect(others).toHaveLength(0);
+    expect(mark?.getAttribute("aria-hidden")).toBe("true");
+    expect(screen.getAllByRole("img")).toEqual([name]);
+    expect(name?.getAttribute("aria-label")).toBe("NotUnreachable");
+    expect(container.textContent).toBe("");
   });
 
   it("shows only the mark, named NotUnreachable, with variant mark", () => {
-    render(<Logo variant="mark" />);
+    const { container } = render(<Logo variant="mark" />);
 
     expect(screen.getByRole("img", { name: "NotUnreachable" })).toBeDefined();
-    expect(screen.queryByText("NotUnreachable")).toBeNull();
+    expect(container.querySelectorAll("svg")).toHaveLength(1);
   });
 
   it.each(["horizontal", "mark"] as const)("%s: draws mark.ts in currentColor, with no raw colour or <style>", (variant) => {
@@ -49,33 +59,36 @@ describe("Logo", () => {
     expect(square.className).toContain("bg-surface-sunken");
     expect(square.className).toContain("rounded-control");
     expect(root.style.getPropertyValue("--nu-logo-size")).toBe("32px");
-    expect(screen.getByText("NotUnreachable").style.getPropertyValue("--nu-wordmark-size")).toBe("24px");
+    expect(Number.parseFloat(root.style.getPropertyValue("--nu-logo-gap"))).toBeCloseTo(11.77);
+    expect(screen.getByRole("img").style.getPropertyValue("--nu-wordmark-size")).toBe("32px");
   });
 
   it.each([
-    ["auto", null, ["bg-surface-sunken", "text-accent"], "text-fg-1"],
-    ["light", "light", ["bg-surface-sunken", "text-accent"], "text-fg-1"],
-    ["dark", "dark", ["bg-surface-sunken", "text-accent"], "text-fg-1"],
-    ["mono-ink", "light", ["bg-transparent", "text-fg-1"], "text-fg-1"],
-    ["mono-white", "light", ["bg-transparent", "text-fg-inverse"], "text-fg-inverse"],
-  ] as const)("tone %s reads its colours from the %s theme", (tone, theme, markClasses, textClass) => {
+    ["auto", null, ["bg-surface-sunken", "text-accent"], "text-accent", "text-fg-1"],
+    ["light", "light", ["bg-surface-sunken", "text-accent"], "text-accent", "text-fg-1"],
+    ["dark", "dark", ["bg-surface-sunken", "text-accent"], "text-accent", "text-fg-1"],
+    ["mono-ink", "light", ["bg-transparent", "text-fg-1"], "text-fg-1", "text-fg-1"],
+    ["mono-white", "light", ["bg-transparent", "text-fg-inverse"], "text-fg-inverse", "text-fg-inverse"],
+  ] as const)("tone %s reads its colours from the %s theme", (tone, theme, markClasses, notClass, textClass) => {
     const { container } = render(<Logo tone={tone} />);
     const square = firstChild(firstChild(container));
 
     expect(firstChild(container).getAttribute("data-theme")).toBe(theme);
     for (const markClass of markClasses) expect(square.className).toContain(markClass);
-    expect(screen.getByText("NotUnreachable").className).toContain(textClass);
+    expect(nameParts().not.getAttribute("class")).toBe(notClass);
+    expect(nameParts().unreachable.getAttribute("class")).toBe(textClass);
   });
 });
 
 describe("Wordmark", () => {
-  it("renders the name in Geist semibold, tight tracking, fg-1", () => {
+  it("draws name-outline.ts in two tones, in currentColor", () => {
     render(<Wordmark />);
-    const name = screen.getByText("NotUnreachable");
+    const { not, unreachable } = nameParts();
 
-    expect(name.className).toContain("font-sans");
-    expect(name.className).toContain("font-semibold");
-    expect(name.className).toContain("tracking-tight");
-    expect(name.className).toContain("text-fg-1");
+    expect(not.getAttribute("d")).toBe(nameOutline.not);
+    expect(not.getAttribute("class")).toBe("text-accent");
+    expect(unreachable.getAttribute("d")).toBe(nameOutline.unreachable);
+    expect(unreachable.getAttribute("class")).toBe("text-fg-1");
+    for (const part of [not, unreachable]) expect(part.getAttribute("fill")).toBe("currentColor");
   });
 });

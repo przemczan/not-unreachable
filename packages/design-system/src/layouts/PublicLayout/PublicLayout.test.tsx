@@ -11,7 +11,7 @@ describe("PublicLayout", () => {
     );
 
     const banner = screen.getByRole("banner");
-    expect(within(banner).getByText("NotUnreachable")).toBeDefined();
+    expect(within(banner).getByRole("img", { name: "NotUnreachable" })).toBeDefined();
     expect(within(banner).queryAllByRole("button")).toHaveLength(0);
     expect(within(banner).queryAllByRole("link")).toHaveLength(0);
     expect(within(screen.getByRole("main")).getByRole("heading", { name: "Shared file" })).toBeDefined();

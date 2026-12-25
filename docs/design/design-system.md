@@ -126,16 +126,16 @@ packages/design-system/
 │  │                       `--check` fails when they drift (`pnpm tokens` / `pnpm tokens:check`)
 │  ├─ theme-mapping.ts     which theme variable or utility each token becomes, or why it isn't exposed
 │  ├─ token-source.ts      reads tokens.json, resolves references (also for the contrast test)
-│  └─ render-brand-icons.ts writes every static file in src/brand from brand/mark.ts, the tokens
-│                          and Geist (`pnpm brand-icons`); its test fails when they drift
+│  └─ render-brand-icons.ts writes every static file in src/brand from brand/mark.ts,
+│                          brand/name-outline.ts and the tokens (`pnpm brand-icons`); its test fails when they drift
 ├─ src/
 │  ├─ tokens.css           generated: CSS custom properties, light + dark; the only file with raw values
 │  ├─ theme.css            generated: Tailwind 4 @theme mapping + type utilities + keyframes + base rules
 │  ├─ fonts/               Geist-Variable.woff2, GeistMono-Variable.woff2, OFL.txt
 │  ├─ components/          one folder per component: <Name>.tsx, <Name>.test.tsx, index.ts
 │  ├─ layouts/             AppShell (with useTheme), AuthLayout, PublicLayout
-│  ├─ brand/               Logo, Wordmark, logo-mark.svg, favicon.svg, apple-touch-icon.png,
-│  │                       NOTICE.md (placeholders)
+│  ├─ brand/               Logo, Wordmark, mark.ts, name-outline.ts, the static SVG and PNG
+│  │                       files, NOTICE.md
 │  ├─ lib/                 cn, toCssLength
 │  └─ index.ts             the public entry point
 ├─ test/                   setup (Popover API stub for jsdom), CSP-safe render and no-CDN tests
@@ -219,7 +219,7 @@ in `tokens.json`, the only value changes:
 |---|---|
 | `assets/logo/*` (mark, wordmark, horizontal logo, app icons, favicon, all tones) | **Removed.** Replaced by `brand/` (below). |
 | `Logo` / `Mark` components (the bar-and-dot mark, the two-tone "notnullsoft" wordmark, the `product` chip) | **Replaced** by `Logo` (mark + wordmark) and `Wordmark`, same props minus `product`. |
-| `--font-logo`, `--text-logo`, `.logo`, `fonts/DarkerGrotesque-*` | **Removed**: they exist only for the NotNullSoft wordmark. |
+| `--font-logo`, `--text-logo`, `.logo`, `fonts/DarkerGrotesque-*` | **Removed**: `Wordmark` draws the name as outlines, so the app loads no logo font. |
 | "NotNullSoft", "NotNullSoft Admin", "back office", "staff" in the README, token comments, `.d.ts` docs, previews | "NotUnreachable", or rewritten where the sentence was about NotNullSoft. The README's "Write the company as NotNullSoft; the wordmark is always lowercase" is deleted. |
 | `window.NotNullSoftAdminDesignSystem_a508e9`, `components/bundle.js`, `components/index.d.ts` | **Removed**: the package's ES exports replace them. |
 | `nns-` identifiers (`@keyframes nns-spin`) | `nu-` (`--animate-spin` / `@keyframes nu-spin` in `theme.css`). |
@@ -245,29 +245,33 @@ deliberately not just `notnull`, which would hit Drizzle's `.notNull()`.
 
 - **Name:** "NotUnreachable", one word, capital N and U, in copy and in
   `<title>`.
-- **Wordmark:** `<Wordmark />` renders the name as live text in Geist
-  semibold, `tracking-tight`, `text-fg-1`. *Rejected:* a two-tone lowercase
-  wordmark in Darker Grotesque, which would read as NotNullSoft's brand.
+- **Wordmark:** `<Wordmark />` draws the name as a two-tone lowercase
+  "notunreachable" in Darker Grotesque Medium: "not" in `text-accent`, the rest
+  in `text-fg-1`. The user chose it so that all NotNullSoft products share one
+  style. The name is outlines, not live text, so the app ships no logo font; it
+  is an image named "NotUnreachable". Only the drawn logo is lowercase.
+  *Replaced:* live text in Geist semibold, in one colour.
 - **Mark: the "nu" route.** A lowercase "nu" drawn as one unbroken route that
   climbs, dips and ends at a node: the path always gets there. It's drawn in
   `--accent` on a `rounded-control` square of `--surface-sunken`, on a 32-unit
   grid, with a 3.5-unit stroke, round caps and joins, and a node of radius 3.
   The mark is an original drawing, chosen from three concepts (bridge, route
   monogram, way out). It uses no icon-set glyph and nothing from NotNullSoft's
-  bar-over-dot mark. *Rejected:* the lucide `waypoints` placeholder.
-- **One drawing, many files.** `brand/mark.ts` holds the drawing. `<Logo />`
-  draws it inline in `currentColor` with token classes (`text-accent`,
+  bar-over-dot mark. *Rejected:* the lucide `waypoints` icon.
+- **One drawing, many files.** `brand/mark.ts` holds the mark's drawing and
+  `brand/name-outline.ts` the name's, with the lockup's measures. `<Logo />`
+  draws them inline in `currentColor` with token classes (`text-accent`,
   `bg-surface-sunken`), so it follows the theme with no raw colours. Its
   `variant` is `horizontal` (mark and Wordmark) or `mark` (the collapsed
   sidebar). Its `tone` is `auto`, `light`, `dark`, `mono-ink` or `mono-white`;
   the mono tones drop the square. `scripts/render-brand-icons.ts`
-  (`pnpm brand-icons`) writes the static files from the same drawing and
+  (`pnpm brand-icons`) writes the static files from the same drawings and
   the tokens:
   - `logo-mark.svg`, `logo-mark-dark.svg` and `logo-mark-mono.svg`
     (`currentColor`).
-  - `logo-lockup.svg` and `logo-lockup-dark.svg`, for use outside the app. In
-    these the name is outlined from Geist SemiBold in the Logo's proportions:
-    the name at 3/4 of the mark's height, 1/3 of it apart.
+  - `logo-lockup.svg` and `logo-lockup-dark.svg`, for use outside the app. The
+    same proportions as `<Logo />`: 244.94 wide to the mark's 32, the name
+    11.77 from the mark.
   - `favicon.svg`, a bolder cut (4-unit stroke) that keeps the three stems
     apart at 16px. It switches its square to the dark theme's colour through
     `prefers-color-scheme`.
@@ -276,8 +280,8 @@ deliberately not just `notnull`, which would hit Drizzle's `.notNull()`.
 - **Contrast.** The accent mark is 3.5:1 on `--bg` in the light theme and 5.0:1
   in the dark theme, above the 3:1 that graphics need. `scripts/contrast.test.ts`
   checks this against `bg`, `sidebar-bg` and `surface-sunken`.
-- **Licence.** `brand/NOTICE.md` records that the logo is original and that the
-  lockups' outlines come from Geist under SIL OFL 1.1.
+- **Licence.** `brand/NOTICE.md` records that the mark is original and that the
+  name's outlines come from Darker Grotesque under SIL OFL 1.1.
 
 ## Enforcement
 
@@ -371,12 +375,15 @@ picker on admin Files).
 
 - **AuthLayout**, from `ui_kits/admin/Login.jsx`: centred 380px column on
   `bg`, Logo above, form Card at `rounded-dialog shadow-raised p-7`, caption
-  below. The accent button is the screen's one ember-filled moment.
+  below. The accent button is the screen's one ember-filled moment. Below `sm`
+  (640px) the page and the Card have less padding (`p-4`, `p-5`).
 - **AppShell**, from `Shell.jsx`: Sidebar 240px (56px collapsed) + 56px sticky
   Topbar (breadcrumbs, theme switch, account Menu), content to 1440px with
   `p-page`; each page opens with PageHeader (title, description, actions, tabs).
   A user's sidebar has a single item, **Files**, so for users the shell hides
   the sidebar and puts the item in the Topbar.
+  On a phone (below `md`, 768px) the admin's Sidebar starts collapsed, and a
+  user's navigation moves to a second row of the Topbar.
 - **PublicLayout**: Topbar with the Logo only, for the share page.
 
 | Screen | Interface | Layout | Components | Source pattern |
@@ -418,6 +425,7 @@ exclamation marks.
   Textarea, Select, Checkbox, Radio + RadioGroup, Switch, SegmentedControl),
   the lint config and plugin, the brand check, and the web app's wiring.
 - **Logo** (Task e36ce243-e93e-4a5b-9246-4a35c704f7d3): replaces the
-  placeholders in `brand/`.
+  placeholders in `brand/`. The two-tone name came later (Task
+  8549dcfe-d8c4-4a1d-a4a4-a653b56ef187).
 - Each feature Task: its screens above, and the components it is the first to
   need, ported or built into the package.
